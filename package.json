@@ -1,0 +1,8 @@
+{
+  "name": "jupyterlab-reading-notes",
+  "version": "1.2.0",
+  "private": true,
+  "devDependencies": {
+    "webpack": "^5.106.2"
+  }
+}
