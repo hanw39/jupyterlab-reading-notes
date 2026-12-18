@@ -1,5 +1,7 @@
 import {chapters,progressKey,clamp,locate,readingPoint,distance} from './tracking.mjs';
 import {withQuote} from './quote.mjs';
+import {ABCWidgetFactory,DocumentWidget} from '@jupyterlab/docregistry';
+import {answerAt,asMarkdown,chatPath,originFor} from './answers.mjs';
 import {Widget} from '@lumino/widgets';
 import {INotebookTracker} from '@jupyterlab/notebook';
 import {ServerConnection} from '@jupyterlab/services';
@@ -20,7 +22,7 @@ function read(cell){
   return Array.isArray(data)?data.filter(n=>n && Object.hasOwn(COLORS,n.color) && typeof n.id==='string'&&typeof n.quote==='string'&&typeof n.left==='string'&&typeof n.right==='string'&&Array.isArray(n.replies)):[];
 }
 function surface(cell){
-  return cell?.node.querySelector('.jp-MarkdownOutput:not(.lm-mod-hidden), .jp-RenderedMarkdown:not(.lm-mod-hidden)') ||
+  return cell?.node.querySelector('.rn-pdftext, .jp-MarkdownOutput:not(.lm-mod-hidden), .jp-RenderedMarkdown:not(.lm-mod-hidden)') ||
          (cell?.model.type==='code'?cell.node.querySelector('.cm-content'):null);
 }
 function indexOfRoot(root){
@@ -75,6 +77,10 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
     const y=r.top-box.height-9;
     p.style.top=Math.max(6,Math.min(innerHeight-box.height-6,y>42?y:r.bottom+9))+'px';
   }
+  const isPDF=()=>!!nb?.content?.isPDF;
+  const unit=()=>isPDF()?'页':'格';
+  const storage=owner=>owner.content.positionStore||owner.context.model;
+  const writable=()=>nb&&!nb.isDisposed&&(isPDF()||nb.context.contentsModel?.writable!==false&&!nb.context.model.readOnly);
   const cells=()=>nb&&!nb.isDisposed?nb.content.widgets:[];
   // Keep presentation preferences local. Only the portable reading position goes in the notebook.
   function preference(key){
@@ -97,7 +103,7 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
     else say('已暂停跟随，可自由浏览批注');
   });
   const memoryBtn=toggle('记住位置','remember',on=>{
-    if(on){queueView(true);say('阅读位置将随笔记本保存')}
+    if(on){queueView(true);say(isPDF()?'阅读位置将保存在此浏览器':'阅读位置将随笔记本保存')}
     else{clearTimeout(saveTimer);pending=null;say('已暂停记录和恢复，保留上次保存的位置')}
   });
   memoryBtn.title='把阅读位置写入笔记本，分享文件时会一同分享';
@@ -114,11 +120,12 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
   function readingState(i){
     const size=cells().length,valid=i>=0&&i<size;
     currentIndex=valid?i:-1;
+    if(valid&&isPDF())nb.content.setPage(i);
     const section=sections[i];
     const title=valid?(section?.index>=0?section.title:nb.context.path.split('/').pop()):'';
     chapterLabel.textContent=title;
     chapterLabel.title=valid?nb.context.path.split('/').pop()+' · '+(section?.path||''):'';
-    progressLabel.textContent=valid?'第 '+(i+1)+' / '+size+' 格':'';
+    progressLabel.textContent=valid?'第 '+(i+1)+' / '+size+' '+unit():'';
     fill.style.width=valid?((i+1)/size*100)+'%':'0';
     readout.hidden=track.hidden=!valid;
   }
@@ -141,8 +148,8 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
   function flush(){
     clearTimeout(saveTimer);
     const pos=pending;pending=null;
-    if(!pos||!remembering()||!nb||nb.isDisposed||nb.context.contentsModel?.writable===false)return;
-    const model=nb.context.model;
+    if(!pos||!remembering()||!writable())return;
+    const model=storage(nb);
     if(!model || model.readOnly)return;
     const before=model.getMetadata(progressKey);
     if(before?.cellId===pos.cellId&&before.index===pos.index&&before.fraction===pos.fraction)return;
@@ -160,12 +167,10 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
     if(view.height<1)return null;
     const y=readingPoint(view,outer),rows=[];
     // Only measure mounted, visible cells. Long notebooks can have thousands of models.
-    const children=nb.content.viewportNode?.children;
-    const nodes=children?.length?Array.from(children):cells().filter(c=>c.node.isConnected).map(c=>c.node);
+    const nodes=nb.content.mounted||nearby;
     for(const node of nodes){
-      let i=Number(node.dataset.windowedListIndex);
-      if(!Number.isInteger(i)||cells()[i]?.node!==node)i=cells().findIndex(c=>c.node===node);
-      if(i<0)continue;
+      const i=rowIndex.get(node);
+      if(i===undefined||!node.isConnected)continue;
       const rect=node.getBoundingClientRect();
       if(rect.height>0&&rect.bottom>view.top&&rect.top<view.bottom)rows.push({i,rect});
     }
@@ -185,12 +190,9 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
     if(record&&!tracking?.restoring)remember(row.i,(y-row.rect.top)/row.rect.height);
     if(!following()||!panel.isVisible||!cardMap.size||list.querySelector('textarea')||search.value.trim()||filter!=='all')return;
     if(!force&&performance.now()<manualUntil)return;
-    const visibleRows=new Map(rows.map(r=>[r.i,r]));
+
     let closest=null,best=Infinity;
-    const geometry=new Map(ranges.map(r=>[r.note.id,r.range]));
-    for(const e of entries){
-      const r=visibleRows.get(e.i);
-      if(!r||!cardMap.has(e.note.id))continue;
+    for(const r of rows)for(const e of grouped.get(r.i)||[]){
       const rect=geometry.get(e.note.id)?.getBoundingClientRect();
       const target=rect?.height?rect:r.rect;
       if(target.bottom<view.top||target.top>view.bottom)continue;
@@ -200,7 +202,7 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
       if(score<best){best=score;closest=e.note.id}
     }
     // Keep every card available, even in stretches where there is no annotation.
-    if(closest)highlightCard(closest);
+    if(closest){ensureCard(closest);highlightCard(closest)}
     else if(!tracking?.lock)highlightCard('',false);
   }
   function queueView(record=false,force=false){
@@ -216,7 +218,7 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
     tracking.interacted=true;
     tracking.lock={index:i,id};
     manualUntil=0;readingState(i);remember(i,0);
-    if(id)highlightCard(id);else queueView(false,true);
+    if(id){ensureCard(id);highlightCard(id)}else queueView(false,true);
   }
   function flash(range){
     if(!supported||!range)return;
@@ -227,20 +229,47 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
   function hitAt(e){
     return ranges.find(h=>h.root.contains(e.target)&&Array.from(h.range.getClientRects()).some(r=>e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom));
   }
+  // In non-windowed JupyterLab the attached node may have no windowed-list index.
+  // Scrolling the known node directly avoids waiting for a selector that never appears.
+  async function reveal(book,index,align){
+    const node=book.widgets[index]?.node,outer=book.outerNode;
+    if(!book.isPDF&&node?.isConnected&&outer&&(!book.viewModel?.windowingActive||node.dataset.windowedListIndex===undefined)){
+      const rect=node.getBoundingClientRect(),view=outer.getBoundingClientRect();
+      const offset=align==='center'?(view.height-rect.height)/2:view.height*.32;
+      book.scrollTo(Math.max(0,outer.scrollTop+rect.top-view.top-offset));
+      await tick();return;
+    }
+    await book.scrollToItem(index,align,.32);
+  }
   async function restore(owner,state){
     const valid=()=>tracking===state&&!owner.isDisposed&&owner.isVisible&&!state.interacted;
-    await Promise.all([app.restored,owner.context.ready]);
+    await Promise.all([app.restored,owner.context.ready,owner.revealed]);
     if(!valid())return;
     await tick();await tick();
     if(!valid())return;
-    const saved=locate(cells().map(c=>c.model),owner.context.model.getMetadata(progressKey));
+    const saved=locate(cells().map(c=>c.model),storage(owner).getMetadata(progressKey));
     if(!remembering()||restored.has(owner)||!saved||location.hash){queueView();return}
-    restored.add(owner);state.restoring=true;
     const {index,fraction}=saved;
     const book=owner.content,outer=book.outerNode||book.node;
+    // Long notebooks can attach rows in idle batches. Closing the initial kernel
+    // chooser also restores focus, so wait until that focus change has completed.
+    if(!book.isPDF){
+      const start=performance.now();
+      while(valid()&&remembering()){
+        const row=book.widgets[index]?.node;
+        const loading=!book.viewModel?.windowingActive&&!row?.isConnected;
+        const modal=document.querySelector('.jp-Dialog,dialog[open]');
+        if(!modal&&!loading&&performance.now()-start>200)break;
+        if(performance.now()-start>30000&&!modal)break;
+        await new Promise(resolve=>setTimeout(resolve,modal?200:65));
+      }
+      await tick();
+      if(!valid()||!remembering()||location.hash)return;
+    }
+    restored.add(owner);state.restoring=true;
     try{
       book.activeCellIndex=index;
-      await book.scrollToItem(index,'start',0.32);
+      await reveal(book,index,'start');
       // The windowed list measures new rows after attaching them. Correct the final offset.
       for(const ms of [0,125,350]){
         if(ms)await new Promise(resolve=>setTimeout(resolve,ms));
@@ -252,8 +281,9 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
         if(Math.abs(offset)>2)book.scrollTo(Math.max(0,outer.scrollTop+offset));
       }
       if(valid()){
+        if(!book.isPDF&&book.activeCellIndex!==index)book.activeCellIndex=index;
         state.lock={index};readingState(index);
-        say((saved.approx?'原单元格已变化，已回到附近的第 ':'已回到上次阅读的第 ')+(index+1)+' 格');
+        say((saved.approx?'原单元格已变化，已回到附近的第 ':'已回到上次阅读的第 ')+(index+1)+' '+unit());
       }
     }catch{/* A new navigation may legitimately supersede scrollToItem. */}
     finally{state.restoring=false;if(tracking===state)queueView(false,true)}
@@ -266,15 +296,21 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
     const engage=()=>{state.interacted=true;state.restoring=false;state.lock=null};
     function scroll(){
       if(state.restoring)return;
-      queueView(state.interacted&&!state.lock);
+      state.scrolled=state.interacted&&!state.lock;queueView(state.scrolled);
     }
     function click(e){
       if(e.button!==0||e.detail>1||e.target.closest('a,button,input,textarea,select,summary,.jp-Cell-toolbar')||!window.getSelection()?.isCollapsed)return;
-      const i=cells().findIndex(c=>c.node.contains(e.target));if(i<0)return;
+      const i=rowIndex.get(e.target.closest('.jp-Cell,.rn-sheet'));if(i===undefined)return;
       const hit=hitAt(e);
       if(hit){
         tip.hidden=true;pinReading(i,hit.note.id);open(hit.note.id);flash(hit.range);
-      }else pinReading(i);
+      }else {
+        pinReading(i);
+        if(book.isPDF){
+          const rect=cells()[i].node.getBoundingClientRect();
+          remember(i,(e.clientY-rect.top)/Math.max(1,rect.height));
+        }
+      }
     }
     function active(){
       if(state.interacted&&!state.restoring&&!state.lock&&book.activeCellIndex>=0)pinReading(book.activeCellIndex);
@@ -287,14 +323,21 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
     for(const evt of ['wheel','touchstart','keydown','pointerdown'])book.node.addEventListener(evt,engage,opts);
     book.node.addEventListener('click',click,opts);
     outer.addEventListener('scroll',scroll,{signal:controller.signal,passive:true});
-    book.activeCellChanged.connect(active);
+    book.activeCellChanged?.connect(active);
+    if(book.isPDF){
+      book.refreshMarks=()=>{schedule();queueView(state.scrolled&&!state.restoring&&!state.lock)};
+      book.flushPosition=()=>{if(needsSave)syncView(true);flush()};
+      window.addEventListener('pagehide',book.flushPosition,{signal:controller.signal});
+      book.onNavigate=i=>pinReading(i);
+    }
     owner.context.saveState.connect(saving);
     const resize=new ResizeObserver(()=>queueView());
     resize.observe(outer);
     stopTracking=()=>{
       if(needsSave)syncView(true);
+      if(book.isPDF){book.refreshMarks=null;book.onNavigate=null;book.flushPosition=null}
       flush();controller.abort();resize.disconnect();
-      if(!owner.isDisposed){book.activeCellChanged.disconnect(active);owner.context.saveState.disconnect(saving)}
+      if(!owner.isDisposed){book.activeCellChanged?.disconnect(active);owner.context.saveState.disconnect(saving)}
       cancelAnimationFrame(viewFrame);viewFrame=0;needsSave=forceFollow=false;tracking=null;
       stopTracking=()=>{};
     };
@@ -303,16 +346,28 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
   const listSize=new ResizeObserver(()=>{if(list.clientHeight)queueView()});
   listSize.observe(list);
   list.addEventListener('wheel',()=>{manualUntil=performance.now()+2400},{passive:true});
-  function find(id){return entries.find(x=>x.note.id===id)}
+  const grouped=new Map(),byId=new Map();
+  let geometry=new Map(),cache=new WeakMap(),windowStart=0,shown=[],positions=new Map();
+  function find(id){return byId.get(id)}
+  function reindex(){
+    entries=[...grouped.values()].flat().sort((a,b)=>a.i-b.i||a.note.start-b.note.start);
+    byId.clear();for(const e of entries)byId.set(e.note.id,e);
+  }
+  function refreshRow(i){
+    const model=cells()[i].model;
+    const row=read(model).map(note=>({cell:model,i,note}));
+    if(row.length)grouped.set(i,row);else grouped.delete(i);
+  }
   function collect(){
-    sections=chapters(cells().map(c=>c.model));
-    entries=[];cells().forEach((c,i)=>read(c.model).forEach(note=>entries.push({cell:c.model,i,note})));
-    entries.sort((a,b)=>a.i-b.i||a.note.start-b.note.start);
+    grouped.clear();
+    sections=isPDF()?cells().map((_,i)=>({index:i,title:'第 '+(i+1)+' 页',path:'第 '+(i+1)+' 页'})):chapters(cells().map(c=>c.model));
+    cells().forEach((_,i)=>refreshRow(i));reindex();
   }
   function write(cell,notes){
-    if(!nb || !cells().some(c=>c.model===cell)||nb.context.contentsModel?.writable===false){say('当前笔记本无法写入');return false}
+    const i=cells().findIndex(c=>c.model===cell);
+    if(!writable()||i<0){say('当前文档无法写入');return false}
     if(notes.length)cell.setMetadata(KEY,notes);else cell.deleteMetadata(KEY);
-    collect();paint();render();return true;
+    refreshRow(i);reindex();paint();render();return true;
   }
   function update(cell,id,fn){
     const notes=read(cell),i=notes.findIndex(n=>n.id===id);
@@ -324,25 +379,27 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
     if(filter!=='all'||search.value){
       filter='all';search.value='';render();
     }
-    highlightCard(id,false);
+    ensureCard(id);highlightCard(id,false);
     app.shell.activateById(panel.id);
     requestAnimationFrame(()=>highlightCard(id));
   }
   function paint(){
-    ranges=[];const stacks={};const seen=new Set();
+    ranges=[];geometry.clear();const stacks={};const seen=new Set();
     if(supported)for(const color of Object.keys(COLORS))stacks[color]=new Highlight();
-    const groups=new Map();
-    for(const e of entries){if(!groups.has(e.i))groups.set(e.i,[]);groups.get(e.i).push(e)}
-    for(const [i,items] of groups){
+    const active=new Set();
+    for(const node of nb?.content.mounted||nearby)active.add(rowIndex.get(node));
+    if(tracking?.lock)active.add(tracking.lock.index);
+    for(const i of active){
+      const items=grouped.get(i);if(!items)continue;
       const c=cells()[i];if(!c?.node.isConnected)continue;
       const root=surface(c);
-      const idx=root&&indexOfRoot(root);
-      
+      let idx=root&&cache.get(root);
+      if(root&&!idx){idx=indexOfRoot(root);cache.set(root,idx)}
       for(const {note} of items){
         const start=idx?resolve(idx.text,note):-1;
         if(start<0)continue;
         const range=idx.range(start,start+note.quote.length);
-        if(range){ranges.push({range,note,root,i});if(supported)stacks[note.color].add(range)}
+        if(range){geometry.set(note.id,range);ranges.push({range,note,root,i});if(supported)stacks[note.color].add(range)}
       }
       let b=c.node.querySelector(':scope > .rn-pin');
       if(!b){
@@ -360,36 +417,132 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
     if(supported)for(const [color,h] of Object.entries(stacks))CSS.highlights.set('jl-rn-'+color,h);
   }
   function schedule(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;paint()})}
-  function changed(){
+  // Cell metadata and structural edits are separate. Recording progress never scans the notebook.
+  const dirtyRows=new Set();
+  let dirtySections=false;
+  function changed(cell,change){
+    if(change?.key&&change.key!==KEY)return;
+    if(change?.key===KEY)dirtyRows.add(cell);
+    else if(cell.type==='markdown')dirtySections=true;
+    else return;
     clearTimeout(debounce);debounce=setTimeout(()=>{
-      const old=entries,prev=sections;collect();schedule();queueView();
-      if(sections.length!==prev.length||sections.some((s,i)=>s.path!==prev[i]?.path||s.index!==prev[i]?.index)||entries.length!==old.length||entries.some((x,i)=>x.i!==old[i].i||JSON.stringify(x.note)!==JSON.stringify(old[i].note)))render();
+      const prev=sections;
+      if(dirtySections)sections=chapters(cells().map(c=>c.model));
+      dirtySections=false;
+      const before=entries;
+      if(dirtyRows.size){
+        for(const model of dirtyRows){
+          const i=cells().findIndex(w=>w.model===model);
+          if(i>=0)refreshRow(i);
+        }
+        dirtyRows.clear();reindex();
+      }
+      if(prev!==sections&&sections.some((s,i)=>s.path!==prev[i]?.path||s.index!==prev[i]?.index)||
+        before!==entries&&(entries.length!==before.length||entries.some((e,i)=>e.note!==before[i].note&&JSON.stringify(e.note)!==JSON.stringify(before[i].note))))render();
+      schedule();queueView();
     },180);
   }
-  const observer=new MutationObserver(muts=>{if(entries.length && muts.some(m=>!m.target.closest?.('.rn-pin')))schedule()});
-  function connect(){
-    const next=tracker.currentWidget;
-    if(next===nb)return;
-    stopTracking();clearTimeout(debounce);manualUntil=0;readingState(-1);
-    if(nb&&!nb.isDisposed)nb.context.model?.contentChanged.disconnect(changed);observer.disconnect();close();tip.hidden=true;
-    nb=next;filter='all';search.value='';selected='';collect();render();paint();
-    if(!nb||nb.isDisposed)return;
-    nb.context.model?.contentChanged.connect(changed);attachTracking(nb);
-    observer.observe(nb.content.node,{childList:true,subtree:true,characterData:true});
-    nb.context.ready.then(()=>{if(nb===next){collect();render();schedule();queueView()}});
+  const watched=new Set(),nearby=new Set();
+  let rowIndex=new WeakMap(),visibility=null;
+  function unwatch(){
+    for(const cell of watched){
+      cell.metadataChanged?.disconnect(changed);cell.contentChanged?.disconnect(changed);
+    }
+    visibility?.disconnect();visibility=null;nearby.clear();rowIndex=new WeakMap();
+    watched.clear();dirtyRows.clear();dirtySections=false;clearTimeout(debounce);
   }
-  tracker.currentChanged.connect(connect);app.restored.then(connect);connect();
+  function rebuild(){
+    unwatch();
+    if(nb&&!isPDF()){
+      visibility=new IntersectionObserver((changes,source)=>{
+        if(source!==visibility)return;
+        for(const c of changes){
+          if(c.isIntersecting)nearby.add(c.target);else nearby.delete(c.target);
+        }
+        schedule();queueView(tracking?.scrolled&&!tracking?.lock&&!tracking?.restoring);
+      },{root:nb.content.outerNode||nb.content.node,rootMargin:'280px 0px'});
+    }
+    cells().forEach(({node,model},i)=>{
+      rowIndex.set(node,i);
+      if(!visibility)return;
+      visibility.observe(node);
+      watched.add(model);model.metadataChanged?.connect(changed);
+      if(model.type==='markdown')model.contentChanged?.connect(changed);
+    });
+    collect();render();schedule();queueView();
+  }
+  const observer=new MutationObserver(muts=>{
+    let repaint=false;
+    for(const m of muts){
+      const node=m.target.nodeType===1?m.target:m.target.parentElement;
+      if(!node||node.closest('.rn-pin'))continue;
+      const root=node.closest('.jp-MarkdownOutput,.jp-RenderedMarkdown,.cm-content');
+      if(root)cache.delete(root);
+      repaint=true;
+    }
+    if(repaint&&entries.length)schedule();
+  });
+  function connect(){
+    const active=app.shell.currentWidget;
+    const next=active&&(active.content?.isPDF||tracker.has(active))?active:null;
+    if(next===nb)return;
+    stopTracking();unwatch();manualUntil=0;readingState(-1);
+    if(nb&&!nb.isDisposed&&!isPDF())nb.context.model?.cells?.changed.disconnect(rebuild);
+    observer.disconnect();close();tip.hidden=true;
+    nb=next;filter='all';search.value='';selected='';windowStart=0;cache=new WeakMap();
+    footer.textContent=isPDF()?'批注保存在此浏览器 · 可导出备份':'批注与阅读位置随笔记本一起保存';
+    memoryBtn.title=isPDF()?'将页码和进度保存在此浏览器':'把阅读位置写入笔记本，分享文件时会一同分享';
+    rebuild();paint();
+    if(!nb||nb.isDisposed)return;
+    attachTracking(nb);
+    if(!isPDF()){
+      nb.context.model?.cells?.changed.connect(rebuild);
+      observer.observe(nb.content.node,{childList:true,subtree:true,characterData:true});
+      nb.context.ready.then(()=>{if(nb===next)rebuild()});
+    }
+  }
+  app.shell.currentChanged?.connect(connect);
+  tracker.currentChanged.connect(connect);
+  tracker.widgetAdded.connect(()=>requestAnimationFrame(connect));
+  const factoryName='PDF 阅读批注';
+  class ReaderFactory extends ABCWidgetFactory{
+    createNewWidget(context){
+      const content=new Widget();
+      class ReaderDocument extends DocumentWidget{
+        dispose(){if(!this.isDisposed)content.flushPosition?.();super.dispose()}
+      }
+      const w=new ReaderDocument({context,content});
+      content.node.textContent='加载阅读器…';
+      import('./pdf-reader.mjs').then(({initialize})=>initialize(w,{
+        el,btn,say,openPanel:()=>app.shell.activateById(panel.id),
+        changed:()=>{if(app.shell.currentWidget===w){if(nb===w)rebuild();else connect()}}
+      })).catch(error=>{
+        if(!w.isDisposed){
+          console.error('PDF 阅读批注',error);
+          content.node.textContent='无法打开此 PDF，请使用原生阅读器查看，或检查文档是否加密。';
+        }
+      });
+      return w;
+    }
+  }
+  app.docRegistry.addWidgetFactory(new ReaderFactory({name:factoryName,fileTypes:['PDF'],modelName:'base64',readOnly:true}));
+  app.docRegistry.addWidgetExtension('PDF',{createNew(widget,context){
+    const button=btn('阅读批注','使用批注阅读器打开 PDF',()=>app.commands.execute('docmanager:open',{path:context.path,factory:factoryName}),'rn-open-pdf');
+    const tool=new Widget({node:button});
+    widget.toolbar.addItem('reading-notes',tool);
+    return tool;
+  }});
   async function jump(id){
     const e=find(id);if(!e)return;
     const owner=nb;
     if(app.shell.currentWidget!==nb)app.shell.activateById(nb.id);
     pinReading(e.i,id);nb.content.activeCellIndex=e.i;
-    try{await nb.content.scrollToItem(e.i,'center')}catch{}
+    try{await reveal(nb.content,e.i,'center')}catch{}
     if(owner!==nb)return;
     highlightCard(id);paint();
     const hit=ranges.find(x=>x.note.id===id);
     const cell=cells()[e.i];
-    if(!hit){cell?.node.scrollIntoView({block:'center'});say('已定位单元格。若原文有改动，请对照批注中的摘录。');return}
+    if(!hit){cell?.node.scrollIntoView({block:'center'});say('已定位到第 '+(e.i+1)+' '+unit()+'，请对照原摘录。');return}
     const outer=nb.content.outerNode||nb.content.node,box=hit.range.getBoundingClientRect(),view=outer.getBoundingClientRect();
     if(box.top<view.top+20 || box.bottom>view.bottom-20)nb.content.scrollTo(Math.max(0,outer.scrollTop+(box.top+box.bottom-view.top-view.bottom)/2));
     flash(hit.range);remember(e.i,(box.top-cell.node.getBoundingClientRect().top)/Math.max(1,cell.node.offsetHeight));
@@ -401,14 +554,18 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
       b.setAttribute('aria-pressed',String(key===current));box.append(b)
     }return box;
   }
+  const origins=new WeakMap();
   let preparingQuote=false;
-  async function quoteInChat(cell,text){
-    if(preparingQuote)return;
+  async function quoteInChat(cell,text,snap=null){
     const index=cells().findIndex(c=>c.model===cell);
-    if(index<0 || !text)return;
-    const filename=nb.context.path.split('/').pop();
-    const code=cell.type==='code';
-    const chat=[...app.shell.widgets('left')].find(w=>w.id==='JupyterlabChat:sidepanel');
+    if(index<0||!text)return;
+    const filename=nb.context.path.split('/').pop(),code=cell.type==='code';
+    const block=withQuote('',filename,index+1,text,code,unit());
+    await sendDraft(block,{owner:nb,cell,snap,block},code);
+  }
+  async function sendDraft(block,origin=null,code=false){
+    if(preparingQuote)return;
+    const chat=chatPanel();
     if(!chat){say('未找到左侧 Jupyter Chat，请启用 Jupyter AI 后再试。');return}
     preparingQuote=true;
     close();tip.hidden=true;
@@ -431,7 +588,12 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
       }
       for(let i=0;i<90 && !field();i++)await frameTick();
       if(widget!==chat.current || !field() || !chat.isVisible)throw Error('chat not ready');
-      const draft=withQuote(input.value,filename,index+1,text,code);
+      const draft=input.value.startsWith(block)?input.value:block+input.value;
+      if(origin){
+        const items=origins.get(model)||[];
+        items.unshift({...origin,owner:new WeakRef(origin.owner),cell:new WeakRef(origin.cell)});
+        origins.set(model,items.slice(0,32));
+      }
       input.value=draft;
       input.focus();
       for(let i=0;i<20;i++){
@@ -457,15 +619,121 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
     const {cell,snap}=sel;
     const notes=read(cell);
     let existing=notes.find(n=>n.quote===snap.quote&&n.start===snap.start);
-    const note=existing?{...existing}:{...snap,id:uid(),body:'',replies:[],review:false,done:false,color};
+    const {quote,left,right,start}=snap;
+    const note=existing?{...existing}:{quote,left,right,start,id:uid(),body:'',replies:[],review:false,done:false,color};
     if((!action && !body) || !existing)note.color=color;
     if(body){if(!note.body)note.body=body;else note.replies=[...note.replies,{text:body,ai:false}]}
     if(existing)notes[notes.indexOf(existing)]=note;else notes.push(note);
-    selected=note.id;pinReading(cells().findIndex(c=>c.model===cell),note.id);
+    pinReading(cells().findIndex(c=>c.model===cell),note.id);
     if(!write(cell,notes))return;
     close();if(cell.type!=='code')window.getSelection()?.removeAllRanges();
     if(body||action||existing)open(note.id);else say('已添加'+COLORS[color]+' · 点右侧书签查看批注');
     if(action)translate(cell,note);
+  }
+  function chatPanel(){
+    return [...app.shell.widgets('left')].find(w=>w.id==='JupyterlabChat:sidepanel');
+  }
+  function followAnswer(answer){
+    close();window.getSelection()?.removeAllRanges();
+    sendDraft(withQuote('',String(answer.author||'聊天')+' · 对话摘录',0,answer.text));
+  }
+  async function showMessage(item){
+    const chat=chatPanel();
+    if(!chat||!item.message){say('找不到原对话，摘录仍保留在这里。');return}
+    try{
+      app.shell.activateById(chat.id);
+      if(chat.current?.model.name!==item.chat){
+        if(!chatPath(item.chat))throw Error();
+        await app.commands.execute('jupyterlab-chat:open',{filepath:item.chat,inSidePanel:true});
+      }
+      const widget=chat.current;
+      if(!widget)throw Error();
+      await widget.model.ready;
+      for(let k=0;k<45;k++){
+        await tick();if(chat.current!==widget)return;
+        const index=widget.model.messages.findIndex(m=>(m.content||m).id===item.message);
+        if(index<0)continue;
+        const row=widget.node.querySelector('.jp-chat-message-container[data-index="'+index+'"]');
+        if(!row)continue;
+        row.scrollIntoView({block:'center'});
+        row.animate([{backgroundColor:'#23bd9940'},{backgroundColor:'transparent'}],{duration:1600});
+        return;
+      }
+    }catch{}
+    say('原对话已移动或消息不可用，摘录仍保留在这里。');
+  }
+  function saveAnswer(answer,origin,rect){
+    if(!writable()){say('请先打开可写的笔记或 PDF 阅读批注');return}
+    const owner=nb;
+    const source=origin?.owner?.deref()===owner?origin.cell.deref():null;
+    const snap=origin?.snap;
+    const canLink=source&&snap&&cells().some(w=>w.model===source);
+    const match=canLink&&entries.find(e=>e.cell===source&&e.note.start===snap.start&&e.note.quote===snap.quote);
+    const select=el('select','rn-search');select.setAttribute('aria-label','选择关联的原文');
+    function option(id,label){
+      const o=el('option','',label);o.value=id;select.append(o);
+    }
+    if(canLink&&!match)option('new','原提问 · '+snap.quote.slice(0,48));
+    for(const e of entries)option('note:'+e.note.id,'第 '+(e.i+1)+' '+unit()+' · '+e.note.quote.slice(0,50));
+    if(!select.length){say('请先在原文添加一条批注，再关联回答');return}
+    if(match)select.value='note:'+match.note.id;
+    else if(!canLink&&byId.has(selected))select.value='note:'+selected;
+    composing=true;pop.classList.add('rn-compose');
+    const row=el('div','rn-row');
+    row.append(btn('取消','取消',close),btn('保存摘录','确认保存摘录',()=>{
+      if(nb!==owner)return;
+      let e=find(select.value.slice(5));
+      if(select.value==='new'&&canLink){
+        create({cell:source,snap},'gold');
+        e=entries.find(x=>x.cell===source&&x.note.start===snap.start&&x.note.quote===snap.quote);
+      }
+      if(!e){say('原批注已变化，请重新选择');return}
+      if(!e.note.replies.some(r=>r.mode==='citation'&&r.message===answer.message&&r.chat===answer.chat&&r.text===answer.text)){
+        if(!update(e.cell,e.note.id,n=>({...n,replies:[...n.replies,answer]})))return;
+      }
+      close();window.getSelection()?.removeAllRanges();open(e.note.id);say('已关联到第 '+(e.i+1)+' '+unit());
+    },'rn-primary'));
+    pop.replaceChildren(el('strong','','关联原文 · '+nb.context.path.split('/').pop()),select,el('div','rn-excerpt',answer.text),row);
+    position(pop,rect);
+  }
+  function insertAnswer(answer,rect){
+    const targets=[...app.shell.widgets('main')].filter(w=>tracker.has(w)&&!w.isDisposed&&w.context.contentsModel?.writable!==false);
+    if(!targets.length){say('请先打开一本可写的 Notebook，再插入摘录。');return}
+    const select=el('select','rn-search');select.setAttribute('aria-label','选择目标笔记本');
+    for(const w of targets){
+      const o=el('option','',w.context.path);select.append(o);if(w===nb)o.selected=true;
+    }
+    const row=el('div','rn-row');
+    row.append(btn('取消','取消',close),btn('插入 Markdown','在目标笔记本当前单元格下方插入',()=>{
+      const target=targets[select.selectedIndex];
+      if(!target||target.isDisposed||target.context.model.readOnly){say('目标笔记不可写');return}
+      const i=target.content.activeCellIndex+1;
+      target.context.model.sharedModel.insertCell(i,{cell_type:'markdown',source:asMarkdown(answer),metadata:{}});
+      close();app.shell.activateById(target.id);target.content.activeCellIndex=i;
+      if(nb===target)pinReading(i);
+      reveal(target.content,i,'center').catch(()=>{});
+      say('已在第 '+(i+1)+' 格插入摘录，请保存笔记本');
+    },'rn-primary'));
+    composing=true;pop.classList.add('rn-compose');
+    pop.replaceChildren(el('strong','','插入当前单元格下方'),select,el('div','rn-excerpt',answer.text),row);
+    position(pop,rect);
+  }
+  function answerToolbar(){
+    const s=window.getSelection(),widget=chatPanel()?.current;
+    if(!widget||!s?.rangeCount||s.isCollapsed||composing)return;
+    const range=s.getRangeAt(0),start=range.startContainer;
+    const box=(start.nodeType===1?start:start.parentElement)?.closest('.jp-chat-message-container');
+    if(!box||!widget.node.contains(box)||!box.contains(range.endContainer))return;
+    const model=widget.model,index=Number(box.dataset.index),text=s.toString().trim();
+    if(text.length>8000){say('请将引用缩短到 8000 字以内');return}
+    const answer=answerAt(model,index,text);
+    if(!answer)return;
+    const origin=originFor(model.messages,index,{username:model.user?.username,items:origins.get(model)||[]});
+    const rect=range.getBoundingClientRect();tip.hidden=true;pop.className='rn rn-pop';
+    pop.replaceChildren(btn('保存到批注','将回答关联到原文',()=>saveAnswer(answer,origin,rect),'rn-primary'),
+      btn('插入笔记','插入 Markdown 单元格',()=>insertAnswer(answer,rect)),
+      btn('引用追问','将回答引用到聊天草稿',()=>followAnswer(answer)));
+    position(pop,rect);
   }
   function editor(parent,key,value,save,cancel,label='保存',placeholder='写下你的想法…'){
     const area=el('textarea','rn-area');area.rows=3;area.placeholder=placeholder;area.setAttribute('aria-label',placeholder);
@@ -483,14 +751,16 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
       pop.append(el('div','rn-excerpt',sel.snap.quote));
       editor(pop,'new:'+sel.cell.id+sel.snap.start+sel.snap.quote,'',v=>create(sel,'gold',v),close,'保存评论');
       position(pop,r);
-    }),btn('翻译','发送选文给 Codex 翻译',()=>create(sel,'blue','','translate')),btn('问 Codex','引用选文到左侧 Codex，继续输入问题',()=>quoteInChat(sel.cell,sel.snap.quote),'rn-primary'));
+    }),btn('翻译','发送选文给 Codex 翻译',()=>create(sel,'blue','','translate')),btn('问 Codex','引用选文到左侧 Codex，继续输入问题',()=>quoteInChat(sel.cell,sel.snap.quote,sel.snap),'rn-primary'));
     position(pop,r);
   }
   function selection(){
     if(!nb || nb.isDisposed || composing || app.shell.currentWidget!==nb)return;
     const s=window.getSelection();if(!s?.rangeCount||s.isCollapsed)return;
     const range=s.getRangeAt(0);
-    const c=cells().find(c=>c.node.contains(range.startContainer)&&c.node.contains(range.endContainer));
+    const startNode=range.startContainer;
+    const element=startNode.nodeType===1?startNode:startNode.parentElement;
+    const c=cells()[rowIndex.get(element?.closest('.jp-Cell,.rn-sheet'))];
     const root=surface(c);
     if(!root||!root.contains(range.startContainer)||!root.contains(range.endContainer))return;
     const idx=indexOfRoot(root);
@@ -504,6 +774,7 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
     toolbar({cell:c.model,snap:anchor(idx.text,a,b)},rect);
   }
   document.addEventListener('pointerup',e=>{
+    if(e.button===0&&e.target.closest?.('.jp-chat-message-container'))requestAnimationFrame(answerToolbar);
     if(e.button===0&&nb?.content.node.contains(e.target)&&!e.target.closest('.rn-pin'))requestAnimationFrame(selection)
   },true);
   document.addEventListener('pointerdown',e=>{
@@ -514,7 +785,7 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
   pop.addEventListener('mousedown',e=>{if(e.target.closest('button'))e.preventDefault()});
   for(const p of [panel.node,pop])p.addEventListener('keydown',e=>{
     if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='s'&&nb&&!nb.isDisposed){
-      e.preventDefault();nb.context.save().catch(()=>say('笔记本未能保存，请检查文件状态'));
+      e.preventDefault();if(isPDF()){flush();return}nb.context.save().catch(()=>say('笔记本未能保存，请检查文件状态'));
     }
     e.stopPropagation();
   });
@@ -575,14 +846,17 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
     const {cell,note:n,i}=e,box=el('article','rn-card rn-'+n.color+(selected===n.id?' rn-current':''));
     const change=fn=>update(cell,n.id,fn);
     const meta=el('div','rn-meta');
-    meta.append(btn('第 '+(i+1)+' 格  ↗','跳转到原文',()=>jump(n.id)),el('span','',n.done?'✓ 已理解':COLORS[n.color]),btn(n.review?'★':'☆',n.review?'移出复习':'加入复习',()=>change(x=>({...x,review:!x.review})),'rn-star'));
+    meta.append(btn('第 '+(i+1)+' '+unit()+'  ↗','跳转到原文',()=>jump(n.id)),el('span','',n.done?'✓ 已理解':COLORS[n.color]),btn(n.review?'★':'☆',n.review?'移出复习':'加入复习',()=>change(x=>({...x,review:!x.review})),'rn-star'));
     const quote=btn(n.quote,'定位这段原文',()=>jump(n.id),'rn-quote');
     box.append(meta,quote);
     function replyBlock(item,k){
       const part=el('div','rn-text'+(item.ai?' rn-ai':''));
       const header=el('div','rn-meta');
-      header.append(el('strong','',item.ai?(item.mode==='translate'?'Codex · 翻译':'Codex · 解答'):(k<0?'我的评论':'我的回复')));
-      if(!item.ai)header.append(btn('编辑','编辑文字',()=>{
+      if(item.mode==='citation'){
+        header.append(el('strong','',String(item.author||'对话')+' · 摘录'),
+          btn('原对话','查看原始对话',()=>showMessage(item)),btn('追问','引用回答继续追问',()=>followAnswer(item)));
+      }else header.append(el('strong','',item.ai?(item.mode==='translate'?'Codex · 翻译':'Codex · 解答'):(k<0?'我的评论':'我的回复')));
+      if(item.mode!=='citation'&&!item.ai)header.append(btn('编辑','编辑文字',()=>{
         part.replaceChildren();editor(part,'edit'+n.id+k,item.text,v=>change(x=>{
           if(k<0)x.body=v;else x.replies=x.replies.map((r,i)=>i===k?{...r,text:v}:r);return x
         }),render);
@@ -599,7 +873,7 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
       },render,'保存回复','写下你的理解…');
     }
     actions.append(btn(n.body||n.replies.length?'回复':'写评论','回复或评论',compose),
-      btn('问 Codex','引用原文到左侧 Codex，继续输入问题',()=>quoteInChat(cell,n.quote),'rn-link'));
+      btn('问 Codex','引用原文到左侧 Codex，继续输入问题',()=>quoteInChat(cell,n.quote,n),'rn-link'));
     if(busy.has(n.id)){
       const wait=el('div','rn-wait','Codex 思考中…');wait.dataset.note=n.id;box.append(wait);
     }
@@ -623,12 +897,25 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
     count.textContent=String(entries.length);
     filters.replaceChildren();
     for(const [key,label] of [['all','全部'],['review','待复习'],['done','已理解']]){
-      const b=btn(label,label,()=>{filter=key;render();list.scrollTop=0},filter===key?'rn-active':'');filters.append(b)
+      const b=btn(label,label,()=>{filter=key;windowStart=0;render();list.scrollTop=0;queueView(false,true)},filter===key?'rn-active':'');filters.append(b)
     }
-    const shown=entries.filter(({note:n})=>(filter==='all'||n[filter])&&[n.quote,n.body,...n.replies.map(x=>x.text)].join('\n').toLowerCase().includes(query));
+    shown=entries.filter(({note:n})=>(filter==='all'||n[filter])&&[n.quote,n.body,...n.replies.map(x=>x.text)].join('\n').toLowerCase().includes(query));
+    positions=new Map(shown.map((e,i)=>[e.note.id,i]));
+    if(windowStart>=shown.length)windowStart=0;
+    drawCards(y);
+  }
+  const batchSize=80;
+  function ensureCard(id){
+    const index=positions.get(id);
+    if(index===undefined||cardMap.has(id))return;
+    windowStart=Math.floor(index/batchSize)*batchSize;
+    drawCards(0);
+  }
+  function drawCards(y){
     const content=document.createDocumentFragment();cardMap=new Map();
+    if(windowStart)content.append(btn('↑ 上一组','上一组批注',()=>{windowStart-=batchSize;drawCards(0);list.scrollTop=list.scrollHeight}));
     let previous;
-    for(const e of shown){
+    for(const e of shown.slice(windowStart,windowStart+batchSize)){
       const section=sections[e.i];
       if(section && section.index!==previous){
         previous=section.index;
@@ -638,19 +925,20 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
       }
       const box=card(e);cardMap.set(e.note.id,box);content.append(box);
     }
+    if(windowStart+batchSize<shown.length)content.append(btn('下一组 ↓','下一组批注',()=>{windowStart+=batchSize;drawCards(0)}));
     list.replaceChildren(content);
     if(!shown.length){
       const zero=el('div','rn-zero');
-      zero.append(el('strong','',!nb?'先打开一本笔记':entries.length?'没有符合条件的批注':'选中文字，开始批注'),
-        el('p','',!nb?'打开 .ipynb 文件后，这里会显示笔记中的划线。':entries.length?'试试更换筛选条件或搜索词。':'在已渲染的 Markdown 或代码中拖选文字，然后选颜色、下划线或评论。'),
+      zero.append(el('strong','',!nb?'打开笔记或 PDF':entries.length?'没有符合条件的批注':'选中文字，开始批注'),
+        el('p','',!nb?'打开 .ipynb，或右键 PDF 选择「打开方式 → PDF 阅读批注」。':entries.length?'试试更换筛选条件或搜索词。':isPDF()?'在单页内拖选文字，选择颜色、下划线或评论。扫描件需要先识别文字。':'在已渲染的 Markdown 或代码中拖选文字，然后选颜色、下划线或评论。'),
         el('p','',entries.length?'':'点击 ☆ 加入复习。点击摘录可跳回原文。'));
       list.append(zero);
     }
     list.scrollTop=y;
   }
-  search.oninput=()=>{render();list.scrollTop=0};
+  search.oninput=()=>{windowStart=0;render();list.scrollTop=0;queueView(false,true)};
   app.commands.addCommand('reading-notes:show',{label:'阅读批注',execute:()=>app.shell.activateById(panel.id)});
   app.commands.addCommand('reading-notes:annotate',{label:'批注选中文字',execute:selection});
   app.commands.addKeyBinding({command:'reading-notes:annotate',keys:['Accel Alt H'],selector:'.jp-Notebook'});
-  render();
+  render();connect();app.restored.then(connect);
 }};
