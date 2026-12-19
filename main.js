@@ -519,13 +519,14 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
       })).catch(error=>{
         if(!w.isDisposed){
           console.error('PDF 阅读批注',error);
-          content.node.textContent='无法打开此 PDF，请使用原生阅读器查看，或检查文档是否加密。';
+          content.node.replaceChildren(el('p','','无法打开此 PDF，请检查文档是否加密，或改用原生阅读器。'),
+            btn('使用原生 PDF 阅读器','使用原生 PDF 阅读器',()=>app.commands.execute('docmanager:open',{path:context.path,factory:'PDF'}),'rn-open-pdf'));
         }
       });
       return w;
     }
   }
-  app.docRegistry.addWidgetFactory(new ReaderFactory({name:factoryName,fileTypes:['PDF'],modelName:'base64',readOnly:true}));
+  app.docRegistry.addWidgetFactory(new ReaderFactory({name:factoryName,fileTypes:['PDF'],defaultFor:['PDF'],modelName:'base64',readOnly:true}));
   app.docRegistry.addWidgetExtension('PDF',{createNew(widget,context){
     const button=btn('阅读批注','使用批注阅读器打开 PDF',()=>app.commands.execute('docmanager:open',{path:context.path,factory:factoryName}),'rn-open-pdf');
     const tool=new Widget({node:button});

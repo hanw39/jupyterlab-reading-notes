@@ -1,10 +1,10 @@
-# JupyterLab 阅读批注 1.3.0
+# JupyterLab 阅读批注 1.3.1
 
 适用于本机 JupyterLab 4.7 和 Chrome。只给现有环境加了一个前端扩展，问答借用已配置好的 Jupyter AI 和 Codex。启动器无需更换。
 
 ## PDF 阅读批注
 
-1. 在 JupyterLab 文件列表里右键 PDF，选择「打开方式 / Open With」里的「PDF 阅读批注」。也可以先用默认阅读器打开，再点工具栏的「阅读批注」。后一种方式会同时保留原生标签页，大文件建议直接用右键菜单。
+1. 在 JupyterLab 文件列表里双击 PDF，默认进入「PDF 阅读批注」。若要临时使用原生阅读器，右键文件，选择「打开方式 / Open With → PDF」。已打开的原生 PDF 标签页可以点顶部「阅读批注」切换，或先关闭再重新打开。
 2. 点击顶部「阅读批注」展开右栏。在同一页内选中文字，选择高亮、下划线、评论、翻译或问 Codex。右栏按页分组，支持搜索、复习、跟随、跳回原文。页码框可以直接跳页。
 3. 默认记住上次阅读的页码和页内位置。「问 Codex」会将文件名、页码和选文放入当前聊天草稿，发送前可自行修改。
 
@@ -54,7 +54,7 @@
 解压后在启动 JupyterLab 的 Python 环境运行，以下命令适用于已激活的虚拟环境。
 
 ```sh
-uv pip install --no-deps --reinstall-package jupyterlab-reading-notes ./jupyterlab_reading_notes-1.3.0-py3-none-any.whl
+uv pip install --no-deps --reinstall-package jupyterlab-reading-notes ./jupyterlab_reading_notes-1.3.1-py3-none-any.whl
 jupyter labextension list
 ```
 
