@@ -2,3 +2,5 @@ node_modules/
 dist/
 *.whl
 .DS_Store
+__pycache__/
+*.sqlite3*

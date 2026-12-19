@@ -51,3 +51,17 @@ assert.throws(()=>backupPages(data,'wrong',3));
 assert.throws(()=>backupPages(data,hash,0));
 assert.throws(()=>backupPages({...data,pages:[[0,[note,note]]]},hash,1));
 console.log('answer, PDF identity and backup tests passed');
+import {sqliteStore} from './pdf-store.mjs';
+const snapshots=[];
+const db=sqliteStore(async (_,body)=>{
+  snapshots.push(body);
+  return {revision:body.pages?body.revision+1:97};
+},hash,{pages:[],revision:0});
+const pageMap=new Map([[0,[note]]]);
+const first=db.save(pageMap);
+pageMap.clear();
+await Promise.all([first,db.save(null,{index:0}),db.save(pageMap)]);
+assert.equal(snapshots[0].pages[0][1][0].id,'a');
+assert.equal(snapshots[2].revision,1);
+assert.deepEqual(snapshots[2].pages,[]);
+console.log('SQLite client queue tests passed');

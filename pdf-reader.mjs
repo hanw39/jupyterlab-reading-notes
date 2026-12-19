@@ -1,3 +1,4 @@
+import * as storage from './pdf-store.mjs';
 import {fingerprint,loadStore,backupPages} from './pdf-store.mjs';
 import pkg from './package.json';
 import style from './pdf.css';
@@ -6,7 +7,7 @@ const base=__webpack_public_path__+'pdfjs-'+pkg.dependencies['pdfjs-dist']+'/';
 const moduleUrl=new URL(base+'pdf.js',document.baseURI).href;
 const sheet=document.createElement('style');sheet.textContent=style;document.head.append(sheet);
 
-export async function initialize(widget,{el,btn,say,changed,openPanel}){
+export async function initialize(widget,{el,btn,say,client,changed,openPanel}){
   const {context,content:book}=widget;
   const host=book.node;
   host.classList.add('rn','rn-reader');
@@ -41,17 +42,22 @@ export async function initialize(widget,{el,btn,say,changed,openPanel}){
   if(disposed)return;
   const first=await doc.getPage(1);
   const initial=first.getViewport({scale:1});
-  try{store=await loadStore(hash)}catch{failed=true;say('无法打开浏览器数据库。关闭文档前请导出批注。')}
+  try{store=await loadStore(hash,doc.numPages,client(storage))}
+  catch(error){say(error.status===404?'请重启已升级的 Jupyter 服务以启用 SQLite':'批注数据库不可用，当前只读。请检查 Jupyter 服务并重新打开。')}
   if(disposed){store?.close();return}
   const notes=store?.pages||new Map(),count=doc.numPages;
-  const noteStatus=()=>{if(!failed)status('保存在此浏览器')};
-  if(failed)status('未保存，请导出备份',true);else noteStatus();
+  const saveLabel=!store?'数据库不可用 · 只读':store.migrationWarning?'旧记录迁移异常 · 请保留浏览器数据':'本机 SQLite';
+  book.saveLabel=saveLabel;book.canSave=!!store;
+  let pending=0;
+  const noteStatus=()=>{if(!failed&&!pending)status(saveLabel,!store||store.migrationWarning)};
+  noteStatus();
   function save(changedNotes,pos){
     if(!store||disposed)return;
-    if(changedNotes&&!failed)status('正在保存…');
-    store.save(changedNotes?notes:null,pos).then(noteStatus).catch(e=>{
-      failed=true;status('未保存，请导出备份',true);say(e.name==='Error'?e.message:'无法保存，请导出批注备份');
-    });
+    pending++;
+    if(!failed)status('正在保存…');
+    store.save(changedNotes?notes:null,pos).catch(e=>{
+      failed=true;status('未保存，请导出备份',true);say(e.status===409?e.message:'保存失败，请导出备份后重新打开');
+    }).finally(()=>{pending--;noteStatus()});
   }
   let position=store?.position;
   const positionStore={getMetadata:()=>position,setMetadata:(_,v)=>{position=v;save(false,v)}};
@@ -136,6 +142,9 @@ export async function initialize(widget,{el,btn,say,changed,openPanel}){
   bar.replaceChildren(btn('阅读批注','打开批注侧栏',openPanel,'rn-primary'),pageInput,el('span','','/ '+count+' 页'),
     btn('−','缩小',()=>zoom(-.2)),fitBtn,btn('+','放大',()=>zoom(.2)),
     btn('导出','导出 PDF 批注与进度',backup),btn('导入','合并本文件的批注备份',()=>file.click()),file,state);
+  if(!store){
+    for(const button of bar.querySelectorAll('button'))if(['导入','导出'].includes(button.textContent))button.disabled=true;
+  }
   fit();if(!width){width=720;pages.style.setProperty('--paper','720px')}
   resize=new ResizeObserver(fit);resize.observe(outer);
   observer=new IntersectionObserver(rows=>{

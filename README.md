@@ -1,6 +1,6 @@
-# JupyterLab 阅读批注 1.3.1
+# JupyterLab 阅读批注 1.4.0
 
-适用于本机 JupyterLab 4.7 和 Chrome。只给现有环境加了一个前端扩展，问答借用已配置好的 Jupyter AI 和 Codex。启动器无需更换。
+适用于本机 JupyterLab 4.7 和 Chrome。包含 JupyterLab 前端扩展和同一 Jupyter Server 进程内的 SQLite 接口，问答借用已配置好的 Jupyter AI 和 Codex。启动器无需更换。
 
 ## PDF 阅读批注
 
@@ -8,9 +8,12 @@
 2. 点击顶部「阅读批注」展开右栏。在同一页内选中文字，选择高亮、下划线、评论、翻译或问 Codex。右栏按页分组，支持搜索、复习、跟随、跳回原文。页码框可以直接跳页。
 3. 默认记住上次阅读的页码和页内位置。「问 Codex」会将文件名、页码和选文放入当前聊天草稿，发送前可自行修改。
 
-**保存范围**　PDF 原文件保持不变。批注和进度保存在当前浏览器、当前网站的 IndexedDB，使用整个 PDF 的 SHA-256 指纹识别。文件改名或移动可继续读取，相同内容的副本共享批注。重新导出、压缩或编辑 PDF 可能使指纹变化，当前版本不会猜测两个版本的对应关系。
+**保存范围**　工具栏显示「本机 SQLite」时，批注、评论、解答摘录和进度会保存到运行 Jupyter 的电脑。默认文件在 Jupyter 数据目录的 `reading-notes/notes.sqlite3`，可用 `jupyter --data-dir` 查看数据目录。适用于本机单用户环境，使用 localhost 或 127.0.0.1 连接。服务端利用 Jupyter 的认证与权限校验，只接受来自回环地址的请求。若数据库无法使用，阅读器会提示只读。仅供个人本地使用，勿通过反向代理提供给多个用户。
 
-**备份**　切换电脑、浏览器、用户配置、端口或网址，以及清理网站数据前，请点「导出」保存 JSON 文件。重新打开字节相同的 PDF，点「导入」合并备份。已有的同 ID 批注优先，未记录位置时导入备份进度，重新打开后恢复。不要在多个窗口同时编辑同一 PDF。遇到保存冲突，请先导出备份。备份会包含摘录、评论和引用的聊天内容，请留意分享范围。
+- 使用相同 Jupyter 数据目录的新版服务共享批注，可以更换浏览器或端口。多窗口不实时刷新，重新打开 PDF 可读取最新结果。并发编辑发生冲突时不会覆盖别人的批注，请先导出当前修改，再重新打开。进度使用最近一次保存的位置。
+- 用整个 PDF 的 SHA-256 指纹识别文件，改名和移动不影响关联。相同文件副本共享批注。编辑或重新生成文件可能改变指纹。数据库不存放 PDF 全文，原文件保持不变。
+- **旧版迁移**　升级后重启 JupyterLab 服务。用以前阅读的浏览器和原网址进入一次，新版会自动迁移该来源能读到的旧记录。已存在的同 ID 批注和进度优先，旧记录原样保留。若在多个浏览器、端口或用户配置中读过，请分别进入原地址完成迁移。切勿在确认迁移之前清除网站数据。
+- **备份**　点「导出」保存包含当前 PDF 批注和进度的 JSON。在相同内容的 PDF 点击「导入」合并，已有同 ID 批注优先，无进度时使用备份里的位置。整库迁移可在所有使用该数据库的服务关闭后复制数据库文件。数据库与导出的备份都包含明文摘录、评论和聊天引用，请注意保管。
 
 **限制**　需要可选文字的 PDF。扫描图像需要先经过 OCR。暂不支持跨页选区、手绘圈注、加密文档和把标记写回 PDF。复杂排版的文本提取顺序可能和视觉顺序不同。
 
@@ -54,11 +57,14 @@
 解压后在启动 JupyterLab 的 Python 环境运行，以下命令适用于已激活的虚拟环境。
 
 ```sh
-uv pip install --no-deps --reinstall-package jupyterlab-reading-notes ./jupyterlab_reading_notes-1.3.1-py3-none-any.whl
+uv pip install --no-deps --reinstall-package jupyterlab-reading-notes ./jupyterlab_reading_notes-1.4.0-py3-none-any.whl
 jupyter labextension list
+jupyter server extension list
 ```
 
-卸载可用 `uv pip uninstall jupyterlab-reading-notes`。刷新浏览器后生效。卸载不会清除笔记中已保存的元数据。
+升级后请保存工作，重启 JupyterLab 服务，再刷新网页。首次打开 PDF 时核对工具栏的「本机 SQLite」。
+
+卸载可用 `uv pip uninstall jupyterlab-reading-notes`。重启服务后生效。卸载会保留 SQLite 数据库与笔记中的元数据。
 
 ## 从源码构建
 
@@ -67,6 +73,7 @@ jupyter labextension list
 ```sh
 npm ci --ignore-scripts
 node test.mjs
+python3 -m unittest -v test_storage
 node build.cjs
 python3 wheel.py
 ```

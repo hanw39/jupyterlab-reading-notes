@@ -80,7 +80,7 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
   const isPDF=()=>!!nb?.content?.isPDF;
   const unit=()=>isPDF()?'页':'格';
   const storage=owner=>owner.content.positionStore||owner.context.model;
-  const writable=()=>nb&&!nb.isDisposed&&(isPDF()||nb.context.contentsModel?.writable!==false&&!nb.context.model.readOnly);
+  const writable=()=>nb&&!nb.isDisposed&&(isPDF()?nb.content.canSave:nb.context.contentsModel?.writable!==false&&!nb.context.model.readOnly);
   const cells=()=>nb&&!nb.isDisposed?nb.content.widgets:[];
   // Keep presentation preferences local. Only the portable reading position goes in the notebook.
   function preference(key){
@@ -103,7 +103,7 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
     else say('已暂停跟随，可自由浏览批注');
   });
   const memoryBtn=toggle('记住位置','remember',on=>{
-    if(on){queueView(true);say(isPDF()?'阅读位置将保存在此浏览器':'阅读位置将随笔记本保存')}
+    if(on){queueView(true);say(isPDF()?nb.content.saveLabel:'阅读位置将随笔记本保存')}
     else{clearTimeout(saveTimer);pending=null;say('已暂停记录和恢复，保留上次保存的位置')}
   });
   memoryBtn.title='把阅读位置写入笔记本，分享文件时会一同分享';
@@ -490,8 +490,8 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
     if(nb&&!nb.isDisposed&&!isPDF())nb.context.model?.cells?.changed.disconnect(rebuild);
     observer.disconnect();close();tip.hidden=true;
     nb=next;filter='all';search.value='';selected='';windowStart=0;cache=new WeakMap();
-    footer.textContent=isPDF()?'批注保存在此浏览器 · 可导出备份':'批注与阅读位置随笔记本一起保存';
-    memoryBtn.title=isPDF()?'将页码和进度保存在此浏览器':'把阅读位置写入笔记本，分享文件时会一同分享';
+    footer.textContent=isPDF()?nb.content.saveLabel+' · 可导出备份':'批注与阅读位置随笔记本一起保存';
+    memoryBtn.title=isPDF()?nb.content.saveLabel:'把阅读位置写入笔记本，分享文件时会一同分享';
     rebuild();paint();
     if(!nb||nb.isDisposed)return;
     attachTracking(nb);
@@ -504,6 +504,17 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
   app.shell.currentChanged?.connect(connect);
   tracker.currentChanged.connect(connect);
   tracker.widgetAdded.connect(()=>requestAnimationFrame(connect));
+  const client=module=>module.makeAPI(ServerConnection,app.serviceManager.serverSettings);
+  // No PDF renderer or worker is loaded for a settings/data migration.
+  app.restored.then(async()=>{
+    if(!globalThis.indexedDB?.databases)return;
+    const names=await indexedDB.databases();
+    if(!names.some(x=>x.name==='jupyterlab-reading-notes'))return;
+    const module=await import('./pdf-store.mjs');
+    const {added,errors}=await module.migrate(client(module));
+    if(errors.length)say('部分旧批注未能迁移。浏览器原记录已保留，请勿清理。');
+    else if(added)say('已将 '+added+' 条旧批注迁移到本机 SQLite');
+  }).catch(e=>{if(e.status!==404)console.warn('旧批注迁移待重试')});
   const factoryName='PDF 阅读批注';
   class ReaderFactory extends ABCWidgetFactory{
     createNewWidget(context){
@@ -514,7 +525,7 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
       const w=new ReaderDocument({context,content});
       content.node.textContent='加载阅读器…';
       import('./pdf-reader.mjs').then(({initialize})=>initialize(w,{
-        el,btn,say,openPanel:()=>app.shell.activateById(panel.id),
+        el,btn,say,client,openPanel:()=>app.shell.activateById(panel.id),
         changed:()=>{if(app.shell.currentWidget===w){if(nb===w)rebuild();else connect()}}
       })).catch(error=>{
         if(!w.isDisposed){
