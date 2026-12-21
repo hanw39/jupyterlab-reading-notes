@@ -1,6 +1,19 @@
 # JupyterLab 阅读批注 1.5.0
 
-适用于本机 JupyterLab 4.7 和 Chrome。包含 JupyterLab 前端扩展和同一 Jupyter Server 进程内的 SQLite 接口，问答借用已配置好的 Jupyter AI 和 Codex。启动器无需更换。
+在 JupyterLab 中给 Notebook 和 PDF 划线、写 Markdown 评论、追踪阅读进度。**批注功能可以独立使用，无需安装 AI 插件或登录 Codex。** 已在本机 JupyterLab 4.7 和 Chrome 中测试。
+
+## 安装后能用哪些功能
+
+| 功能 | 使用条件 |
+| --- | --- |
+| 高亮、下划线、评论与回复、Markdown 预览、搜索、复习和阅读追踪 | 安装本扩展和 JupyterLab 4.7 以上的 4.x 版本 |
+| PDF 阅读、批注保存与导入导出 | 安装包已包含 PDF.js 和 SQLite 服务端扩展。首次安装后重启本机 Jupyter 服务，确认 PDF 工具栏显示「本机 SQLite」 |
+| 「问 Codex」将选文放入聊天草稿、从对话中摘录回答 | 需要左侧 JupyterLab Chat 面板。要让 Codex 回答，还需要配置并登录 Codex |
+| 「翻译」 | 需要 Jupyter AI 中可用的 Codex 助手。点击会发送所选文字进行翻译 |
+
+安装包不包含 Jupyter AI、JupyterLab Chat、Codex CLI 或账号凭据，也不会自动安装它们。没有配置 AI 时，相关按钮仍会显示，点击后可能提示找不到聊天面板或无法获得回复。已保存的译文和回答摘录仍能阅读。
+
+**可选 AI 集成**　开发环境使用 Jupyter AI 3.3.0、JupyterLab Chat 0.26.3 和 Jupyter AI ACP Client 0.4.0。要复现该配置，在运行 JupyterLab 的环境中另装 `jupyter-ai==3.3.0`，确保启动 Jupyter 服务的环境可以找到 `codex-acp` 和已登录的 `codex`。重启服务后，在左侧聊天中选择 Codex。
 
 ## Markdown 评论
 
@@ -73,10 +86,10 @@
 
 ## 安装和卸载
 
-解压后在启动 JupyterLab 的 Python 环境运行，以下命令适用于已激活的虚拟环境。
+如果从 GitHub 获取源码，先按下方「从源码构建」生成 wheel。已有 wheel 时，可直接进入其所在目录，在启动 JupyterLab 的虚拟环境运行以下命令。
 
 ```sh
-uv pip install --no-deps --reinstall-package jupyterlab-reading-notes ./jupyterlab_reading_notes-1.5.0-py3-none-any.whl
+uv pip install ./jupyterlab_reading_notes-1.5.0-py3-none-any.whl
 jupyter labextension list
 jupyter server extension list
 ```
