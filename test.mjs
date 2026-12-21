@@ -65,3 +65,28 @@ assert.equal(snapshots[0].pages[0][1][0].id,'a');
 assert.equal(snapshots[2].revision,1);
 assert.deepEqual(snapshots[2].pages,[]);
 console.log('SQLite client queue tests passed');
+
+import {parseHTML} from 'linkedom';
+import {markdown,webLink} from './markdown.mjs';
+globalThis.document=parseHTML('<html><body></body></html>').document;
+try{
+  const src=['## 要点','**重点** 和 *斜体*，`stride`','下一行','','- [x] 复习','- 例子','','> 引用','','```py','    if a < b:','        print("x")','```','','|编号|参数|','|---|---|','|1|长度|'].join('\n');
+  for(const style of ['rn-excerpt','rn-copy']){
+    const md=markdown(src,style);
+    assert.ok(md.classList.contains(style));
+    for(const tag of ['h2','strong','em','p code','br','ul li','blockquote p','pre code','table td']){
+      assert.ok(md.querySelector(tag),tag);
+    }
+    assert.equal(md.querySelector('pre code').textContent,'    if a < b:\n        print("x")');
+    assert.equal(md.querySelector('strong').textContent,'重点');
+  }
+  const links=markdown('[文档](https://example.org) [忽略](javascript:alert(1)) ![图](https://example.org/file.png)\n\n<img src=x onerror=alert(1)>\n\n<script>alert(1)</script>');
+  assert.equal(links.querySelectorAll('a').length,1);
+  assert.equal(links.querySelector('a').href,'https://example.org/');
+  assert.equal(links.querySelector('a').rel,'noopener noreferrer');
+  assert.equal(links.querySelector('img,script,iframe,[onerror]'),null);
+  assert.ok(links.textContent.includes('<script>'));
+  for(const url of ['javascript:alert(1)','data:text/html,test','//example.org','file:///tmp/test','https://'])assert.equal(webLink(url),null);
+  assert.equal(markdown('普通评论\n下一行').querySelectorAll('br').length,1);
+}finally{delete globalThis.document}
+console.log('Markdown rendering and untrusted input tests passed');

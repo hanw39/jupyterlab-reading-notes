@@ -7,6 +7,7 @@ import {INotebookTracker} from '@jupyterlab/notebook';
 import {ServerConnection} from '@jupyterlab/services';
 import {LabIcon} from '@jupyterlab/ui-components';
 import {anchor,resolve} from './anchor.mjs';
+import {markdown} from './markdown.mjs';
 import css from './notes.css';
 
 const KEY='reading_notes_v1', COLORS={gold:'重点',mint:'理解',blue:'知识点',rose:'疑问',line:'下划线'};
@@ -747,21 +748,39 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
       btn('引用追问','将回答引用到聊天草稿',()=>followAnswer(answer)));
     position(pop,rect);
   }
-  function editor(parent,key,value,save,cancel,label='保存',placeholder='写下你的想法…'){
-    const area=el('textarea','rn-area');area.rows=3;area.placeholder=placeholder;area.setAttribute('aria-label',placeholder);
+  function editor(parent,key,value,save,cancel,label='保存',placeholder='写下你的想法…',rect=null){
+    const area=el('textarea','rn-area');area.rows=3;area.placeholder=placeholder+'（支持 Markdown）';area.setAttribute('aria-label',placeholder);
     area.value=drafts.get(key)??value;area.maxLength=8000;
     area.oninput=()=>drafts.set(key,area.value);
-    function commit(){if(!area.value.trim()){area.focus();return}drafts.delete(key);save(area.value.trim())}
-    area.onkeydown=e=>{if(e.isComposing)return;if((e.metaKey||e.ctrlKey)&&e.key==='Enter')commit();if(e.key==='Escape')cancel()};
-    const row=el('div','rn-row');row.append(btn('取消','取消',()=>{drafts.delete(key);cancel()}),btn(label,label+' (⌘ ↵)',commit,'rn-primary'));
-    parent.append(area,row);requestAnimationFrame(()=>area.focus());
+    const preview=el('div','rn-preview');preview.hidden=true;preview.tabIndex=0;
+    const togglePreview=btn('预览','预览 Markdown',()=>{
+      const show=preview.hidden;
+      if(show)preview.replaceChildren(area.value.trim()?markdown(area.value):el('span','rn-hint','输入内容后可预览'));
+      area.hidden=show;preview.hidden=!show;
+      togglePreview.textContent=show?'编辑':'预览';
+      togglePreview.title=show?'编辑 Markdown':'预览 Markdown';
+      togglePreview.setAttribute('aria-label',togglePreview.title);
+      if(rect)position(parent,rect);
+      (show?preview:area).focus();
+    },'rn-link rn-preview-toggle');
+    function commit(){
+      if(!area.value.trim()){if(area.hidden)togglePreview.click();area.focus();return}
+      drafts.delete(key);save(area.value);
+    }
+    area.onkeydown=preview.onkeydown=e=>{
+      if(e.isComposing)return;
+      if((e.metaKey||e.ctrlKey)&&e.key==='Enter'){e.preventDefault();commit()}
+      if(e.key==='Escape')cancel();
+    };
+    const row=el('div','rn-row rn-editor-actions');row.append(togglePreview,btn('取消','取消',()=>{drafts.delete(key);cancel()}),btn(label,label+' (⌘ ↵)',commit,'rn-primary'));
+    parent.append(area,preview,row);requestAnimationFrame(()=>area.focus());
   }
   function toolbar(sel,r){
     pop.replaceChildren();pop.className='rn rn-pop';tip.hidden=true;
     pop.append(swatches(c=>create(sel,c)),el('i','rn-divider'),btn('评论','添加评论',()=>{
       composing=true;pop.replaceChildren();pop.classList.add('rn-compose');
       pop.append(el('div','rn-excerpt',sel.snap.quote));
-      editor(pop,'new:'+sel.cell.id+sel.snap.start+sel.snap.quote,'',v=>create(sel,'gold',v),close,'保存评论');
+      editor(pop,'new:'+sel.cell.id+sel.snap.start+sel.snap.quote,'',v=>create(sel,'gold',v),close,'保存评论',undefined,r);
       position(pop,r);
     }),btn('翻译','发送选文给 Codex 翻译',()=>create(sel,'blue','','translate')),btn('问 Codex','引用选文到左侧 Codex，继续输入问题',()=>quoteInChat(sel.cell,sel.snap.quote,sel.snap),'rn-primary'));
     position(pop,r);
@@ -817,8 +836,8 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
     const n=hit.note;
     if(!tip.hidden&&hoverId===n.id)return;
     hoverId=n.id;
-    const text=n.body||n.replies.at(-1)?.text||n.quote;
-    tip.replaceChildren(el('strong','',COLORS[n.color]+' · 阅读批注'),el('div','rn-excerpt',text),btn('查看与回复 →','展开批注',()=>{tip.hidden=true;open(n.id)}));
+    const text=n.body||n.replies.at(-1)?.text;
+    tip.replaceChildren(el('strong','',COLORS[n.color]+' · 阅读批注'),text?markdown(text,'rn-excerpt'):el('div','rn-excerpt',n.quote),btn('查看与回复 →','展开批注',()=>{tip.hidden=true;open(n.id)}));
     position(tip,hit.range.getBoundingClientRect());
   },true);
   async function translate(cell,n){
@@ -873,7 +892,7 @@ export default {id:'jupyterlab-reading-notes:plugin',autoStart:true,requires:[IN
           if(k<0)x.body=v;else x.replies=x.replies.map((r,i)=>i===k?{...r,text:v}:r);return x
         }),render);
       }));
-      part.append(header,el('div','rn-copy',item.text));box.append(part);
+      part.append(header,markdown(item.text));box.append(part);
     }
     if(n.body)replyBlock({text:n.body},-1);
     n.replies.forEach(replyBlock);

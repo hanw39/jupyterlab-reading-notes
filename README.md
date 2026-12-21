@@ -1,6 +1,25 @@
-# JupyterLab 阅读批注 1.4.0
+# JupyterLab 阅读批注 1.5.0
 
 适用于本机 JupyterLab 4.7 和 Chrome。包含 JupyterLab 前端扩展和同一 Jupyter Server 进程内的 SQLite 接口，问答借用已配置好的 Jupyter AI 和 Codex。启动器无需更换。
+
+## Markdown 评论
+
+在 Notebook 或 PDF 中选中文字，点「评论」，直接输入 Markdown。点「预览」查看排版，再点「编辑」回到原文。两种状态都可保存。按 ⌘ + Enter 或 Ctrl + Enter 提交。Notebook 还需保存笔记本。
+
+- 右栏和悬浮气泡会渲染已有评论、回复、译文以及保留了 Markdown 标记的聊天摘录。选中的文档原文保持原样。保存和搜索使用 Markdown 源文本。
+- 支持标题、粗体、斜体、删除线、列表、引用、表格、行内代码、代码块和 HTTP(S) 链接。单次换行会保留。要让星号等符号原样显示，可用反引号包裹。
+- 在本地用 Marked 解析 Markdown。HTML 作为文本显示，图片只显示替代文字。不会执行代码或自动加载外部图片。
+
+例如在评论框输入以下内容。
+
+```markdown
+**滑动窗口** 每次向前移动 `stride` 个词元。
+
+- 窗口长度为 4
+- 步长为 2
+
+> 相邻窗口有 2 个词元重叠。
+```
 
 ## PDF 阅读批注
 
@@ -57,12 +76,12 @@
 解压后在启动 JupyterLab 的 Python 环境运行，以下命令适用于已激活的虚拟环境。
 
 ```sh
-uv pip install --no-deps --reinstall-package jupyterlab-reading-notes ./jupyterlab_reading_notes-1.4.0-py3-none-any.whl
+uv pip install --no-deps --reinstall-package jupyterlab-reading-notes ./jupyterlab_reading_notes-1.5.0-py3-none-any.whl
 jupyter labextension list
 jupyter server extension list
 ```
 
-升级后请保存工作，重启 JupyterLab 服务，再刷新网页。首次打开 PDF 时核对工具栏的「本机 SQLite」。
+从 1.4.0 升级到 1.5.0 只需保存工作并刷新网页。首次安装或从更早版本升级时，请先保存工作，重启 JupyterLab 服务，再刷新网页。首次打开 PDF 时核对工具栏的「本机 SQLite」。
 
 卸载可用 `uv pip uninstall jupyterlab-reading-notes`。重启服务后生效。卸载会保留 SQLite 数据库与笔记中的元数据。
 

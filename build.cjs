@@ -11,6 +11,7 @@ const root="node_modules/pdfjs-dist", dest="dist/static/pdfjs-"+require("./packa
 fs.mkdirSync(dest,{recursive:true});
 for(const dir of ["cmaps","standard_fonts","wasm","iccs","LICENSE"])fs.cpSync(root+"/"+dir,dest+"/"+dir,{recursive:true});
 for(const file of ["pdf","pdf.worker"])fs.copyFileSync(root+"/build/"+file+".min.mjs",dest+"/"+file+".js");
+fs.copyFileSync("node_modules/marked/LICENSE","dist/static/marked-LICENSE.txt");
 const load="static/"+fs.readdirSync("dist/static").find(n=>n.startsWith("remoteEntry."));
 fs.writeFileSync("dist/package.json",JSON.stringify({name,version,description:"Notebook 与 PDF 阅读批注与 Codex 问答",dependencies:deps,jupyterlab:{extension:true,_build:{load,extension:"./extension"}}},null,2));console.log(load);
 });

@@ -1,11 +1,13 @@
 {
   "name": "jupyterlab-reading-notes",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "devDependencies": {
+    "linkedom": "0.18.12",
     "webpack": "^5.106.2"
   },
   "dependencies": {
+    "marked": "18.0.5",
     "pdfjs-dist": "6.5.438"
   }
 }
