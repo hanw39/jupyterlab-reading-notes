@@ -9,9 +9,10 @@ from jupyter_server.base.handlers import APIHandler
 from jupyter_server.utils import url_path_join
 from tornado import web
 from .storage import Conflict, Database
+from .vocabulary import Vocabulary
 
 
-class NotesAPI(APIHandler):
+class LocalAPI(APIHandler):
     auth_resource = "contents"
 
     def initialize(self, database):
@@ -23,6 +24,30 @@ class NotesAPI(APIHandler):
             raise web.HTTPError(403)
         self.set_header("Cache-Control", "no-store")
 
+
+class VocabularyAPI(LocalAPI):
+    @web.authenticated
+    @authorized
+    async def get(self):
+        try:
+            self.finish(await asyncio.to_thread(
+                self.database.page, self.get_query_argument('q', '').strip(),
+                self.get_query_argument('review', '0') == '1', int(self.get_query_argument('offset', '0'))))
+        except ValueError:
+            raise web.HTTPError(400, reason="Invalid wordbook query")
+
+    @web.authenticated
+    @authorized
+    async def put(self):
+        if len(self.request.body) > 16384:
+            raise web.HTTPError(413)
+        try:
+            self.finish(await asyncio.to_thread(self.database.update, self.get_json_body()))
+        except (ValueError, OverflowError, RecursionError):
+            raise web.HTTPError(400, reason="Invalid wordbook request")
+
+
+class NotesAPI(LocalAPI):
     @web.authenticated
     @authorized
     async def get(self, doc):
@@ -54,5 +79,7 @@ def _jupyter_server_extension_points():
 def _load_jupyter_server_extension(server_app):
     app = server_app.web_app
     root = Path(jupyter_data_dir()) / "reading-notes"
+    words = url_path_join(app.settings['base_url'], 'api/reading-notes/v1/vocabulary')
+    app.add_handlers('.*$', [(words, VocabularyAPI, dict(database=Vocabulary(root)))])
     route = url_path_join(app.settings['base_url'], 'api/reading-notes/v1/(status|[a-f0-9]{64})')
     app.add_handlers('.*$', [(route, NotesAPI, dict(database=Database(root / 'notes.sqlite3')))])

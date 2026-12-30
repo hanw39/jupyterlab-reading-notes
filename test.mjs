@@ -90,3 +90,9 @@ try{
   assert.equal(markdown('普通评论\n下一行').querySelectorAll('br').length,1);
 }finally{delete globalThis.document}
 console.log('Markdown rendering and untrusted input tests passed');
+import {localVoice,excerpt} from './vocabulary.mjs';
+const voiceList=[{lang:'en-US',localService:false},{lang:'en_GB',localService:true,name:'Daniel'}];
+assert.equal(localVoice(voiceList,'en-US'),undefined);
+assert.equal(localVoice(voiceList,'en-GB').name,'Daniel');
+assert.equal(excerpt('Hi. Read this word. Next.',14,18),'Read this word.');
+console.log('offline voice selection and excerpt tests passed');

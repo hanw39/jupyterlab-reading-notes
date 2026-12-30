@@ -40,7 +40,7 @@
 .rn-ai{border-top:1px dashed var(--edge);padding-top:8px}.rn-ai strong{color:var(--link)}
 .rn-actions{border-top:1px solid var(--edge);gap:2px;padding-top:5px;flex-wrap:wrap}
 .rn-actions button,.rn-more button{font-size:12px;padding:5px}
-.rn .rn-danger{color:#df5161}.rn-wait{font-size:11px;color:var(--muted)}
+.rn .rn-danger{color:#df5161}
 .rn-pop,.rn-tip,.rn-toast{position:fixed;z-index:20000;max-width:calc(100vw - 12px);box-shadow:0 5px 25px #10243d26,0 1px 4px #10243d15;border:1px solid var(--edge);border-radius:11px;padding:6px 8px}
 .rn-pop{flex-wrap:wrap;gap:3px;user-select:none}
 .rn-divider{height:19px;border-left:1px solid var(--edge);margin:0 4px}
@@ -54,7 +54,6 @@
 .rn-toast{bottom:48px;left:50%;transform:translateX(-50%);background:#183439;color:white;padding:9px 15px;pointer-events:none}
 .jp-Cell > button.rn-pin{position:absolute;right:7px;bottom:3px;z-index:4;background:var(--jp-layout-color1);border:1px solid #47a999;color:var(--jp-ui-font-color1);padding:2px 6px;border-radius:14px;font:11px/1.3 sans-serif;opacity:.88}
 .jp-Cell > button.rn-pin:hover{background:#147c70;color:white}
-.rn-wait{border-radius:5px;margin:5px 0 8px;padding:7px 6px;background:var(--tint);font-size:12px}
 .rn-actions button{padding:5px 3px}
 .rn .rn-rose{--ink:#ff7782}
 .rn .rn-readout{display:flex;align-items:center;gap:10px;font-size:12px;line-height:1.5;margin:0 0 6px}
@@ -99,3 +98,26 @@
 .rn-md hr{border:0;border-top:1px solid var(--edge);margin:.8em 0}
 .rn-md :first-child{margin-top:0}.rn-md :last-child{margin-bottom:0}
 .rn-ai .rn-md strong{color:inherit}
+.rn .rn-top{gap:3px;margin:0;padding:7px 9px 0;border-bottom:1px solid var(--edge)}
+.rn .rn-top button{display:flex;align-items:center;justify-content:center;flex:1;gap:5px;font-size:13px;white-space:nowrap;border-radius:0;padding:8px 1px;border-bottom:2px solid transparent;color:var(--muted)}
+.rn .rn-top .rn-active{border-color:#14a38e;color:var(--fg)}
+.rn-count:empty{display:none}
+.rn-book{flex:1;display:flex;min-height:0;flex-direction:column}
+.rn-dict-pop{display:block;width:324px;max-height:min(440px,calc(100vh - 12px));overflow:auto;user-select:text;padding:13px 15px}
+.rn-dictionary{min-width:0;overflow-wrap:anywhere}
+.rn .rn-dismiss{position:absolute;top:8px;right:8px;padding:2px 8px;color:var(--muted);font-size:18px}
+.rn-word-title,.rn-pronounce{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.rn-word-title{justify-content:space-between;font-size:16px;line-height:1.35}
+.rn-dictionary .rn-word-title,.rn-lookup-error{padding-right:25px}
+.rn-dictionary .rn-word-title strong{font-size:19px}
+.rn-word-title .rn-hint{color:var(--accent);padding:3px 0}
+.rn-pronounce{margin:6px 0;color:var(--muted);font-size:13px}
+.rn button.rn-speak{font-size:12px;border-radius:6px;padding:3px 6px;background:var(--tint)}
+.rn button.rn-speak:hover{box-shadow:inset 0 0 0 1px var(--accent)}
+.rn-meaning,.rn-lookup-error{margin:10px 0;line-height:1.7;white-space:pre-line;max-height:190px;overflow:auto}
+.rn-definition .rn-hint{margin:3px 0}
+.rn-dictionary .rn-actions,.rn-word .rn-actions{justify-content:space-between;margin-top:8px}
+.rn button.rn-source{display:block;max-width:100%;text-align:left;width:100%;padding:7px 8px;border-left:2px solid #14a38e;background:var(--tint);font-size:12px;line-height:1.55}
+.rn-source span{display:block;color:var(--link);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-bottom:3px}
+.rn-word summary{cursor:pointer;color:var(--muted);font-size:12px;padding:6px 1px}
+.rn-sources{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}

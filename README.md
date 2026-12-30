@@ -1,4 +1,4 @@
-# JupyterLab 阅读批注 1.5.0
+# JupyterLab 阅读批注 1.6.0
 
 在 JupyterLab 中给 Notebook 和 PDF 划线、写 Markdown 评论、追踪阅读进度。**批注功能可以独立使用，无需安装 AI 插件或登录 Codex。** 已在本机 JupyterLab 4.7 和 Chrome 中测试。
 
@@ -9,11 +9,29 @@
 | 高亮、下划线、评论与回复、Markdown 预览、搜索、复习和阅读追踪 | 安装本扩展和 JupyterLab 4.7 以上的 4.x 版本 |
 | PDF 阅读、批注保存与导入导出 | 安装包已包含 PDF.js 和 SQLite 服务端扩展。首次安装后重启本机 Jupyter 服务，确认 PDF 工具栏显示「本机 SQLite」 |
 | 「问 Codex」将选文放入聊天草稿、从对话中摘录回答 | 需要左侧 JupyterLab Chat 面板。要让 Codex 回答，还需要配置并登录 Codex |
-| 「翻译」 | 需要 Jupyter AI 中可用的 Codex 助手。点击会发送所选文字进行翻译 |
+| 查词、发音和生词本 | 需先在运行 Jupyter 的环境中一次性导入离线英汉词库。发音使用系统英语语音 |
 
-安装包不包含 Jupyter AI、JupyterLab Chat、Codex CLI 或账号凭据，也不会自动安装它们。没有配置 AI 时，相关按钮仍会显示，点击后可能提示找不到聊天面板或无法获得回复。已保存的译文和回答摘录仍能阅读。
+安装包不包含 Jupyter AI、JupyterLab Chat、Codex CLI 或账号凭据，也不会自动安装它们。没有配置 AI 时，相关按钮仍会显示，点击后可能提示找不到聊天面板。已保存的译文和回答摘录仍能阅读。
 
 **可选 AI 集成**　开发环境使用 Jupyter AI 3.3.0、JupyterLab Chat 0.26.3 和 Jupyter AI ACP Client 0.4.0。要复现该配置，在运行 JupyterLab 的环境中另装 `jupyter-ai==3.3.0`，确保启动 Jupyter 服务的环境可以找到 `codex-acp` 和已登录的 `codex`。重启服务后，在左侧聊天中选择 Codex。
+
+## 离线查词与生词本
+
+1. 在 Notebook 或 PDF 中选中英文单词或短语，点「查词」。悬窗显示中文释义、查询次数和词库提供的音标、原形。个别机器学习词条带有手写的领域释义。按 Esc 或点空白处关闭。
+2. 点「英音」或「美音」听本机合成语音。优先使用浏览器提供的本地英语语音。若浏览器没有对应声音，macOS 版 Jupyter 服务会尝试用 Daniel 或 Samantha 生成语音。需要安装对应系统语音。
+3. 查到释义时自动加入右栏的「生词本」。只选中文字、查不到词和播放发音均不会收录或增加查询次数。不会新增文档批注，也不会请求 AI。
+4. 同一拼写忽略大小写并累计次数，保留各次查词的文档名、页码或单元格、附近原文。可以搜索单词或中文释义、加入待复习、移除和点击来源回到原文。若原文件移动，请先手动打开该文档再跳转。
+
+词库和生词本分别放在 Jupyter 数据目录的 `reading-notes/dictionary.sqlite3` 与 `reading-notes/vocabulary.sqlite3`。更新词库不会覆盖生词本。生词本包含明文摘录和文件路径，不包含在 PDF 批注导出文件中。仅限本机单用户使用。
+
+### 首次导入词库
+
+wheel 不捆绑第三方词库。安装扩展后，可从 [ECDICT 仓库](https://github.com/skywind3000/ECDICT) 下载 `ecdict.csv`，在运行 JupyterLab 的 Python 环境执行以下命令。已下载词库时可跳过第一条。
+
+```sh
+curl -fL https://raw.githubusercontent.com/skywind3000/ECDICT/39cfb9672c0906b63569e0453c2e6abfb9ab182a/ecdict.csv -o ecdict.csv
+python -m jupyterlab_reading_notes.import_dictionary ecdict.csv
+```
 
 ## Markdown 评论
 
@@ -37,7 +55,7 @@
 ## PDF 阅读批注
 
 1. 在 JupyterLab 文件列表里双击 PDF，默认进入「PDF 阅读批注」。若要临时使用原生阅读器，右键文件，选择「打开方式 / Open With → PDF」。已打开的原生 PDF 标签页可以点顶部「阅读批注」切换，或先关闭再重新打开。
-2. 点击顶部「阅读批注」展开右栏。在同一页内选中文字，选择高亮、下划线、评论、翻译或问 Codex。右栏按页分组，支持搜索、复习、跟随、跳回原文。页码框可以直接跳页。
+2. 点击顶部「阅读批注」展开右栏。在同一页内选中文字，选择高亮、下划线、评论、查词或问 Codex。右栏按页分组，支持搜索、复习、跟随、跳回原文。页码框可以直接跳页。
 3. 默认记住上次阅读的页码和页内位置。「问 Codex」会将文件名、页码和选文放入当前聊天草稿，发送前可自行修改。
 
 **保存范围**　工具栏显示「本机 SQLite」时，批注、评论、解答摘录和进度会保存到运行 Jupyter 的电脑。默认文件在 Jupyter 数据目录的 `reading-notes/notes.sqlite3`，可用 `jupyter --data-dir` 查看数据目录。适用于本机单用户环境，使用 localhost 或 127.0.0.1 连接。服务端利用 Jupyter 的认证与权限校验，只接受来自回环地址的请求。若数据库无法使用，阅读器会提示只读。仅供个人本地使用，勿通过反向代理提供给多个用户。
@@ -80,7 +98,7 @@
 - 选“评论”输入想法，按 ⌘ + Enter 提交。悬浮在原文上查看气泡。单元格旁的笔形图标显示批注数量。右栏可编辑、回复、搜索、点击摘录跳回原文。用“···”更换颜色或删除整条讨论。
 - 点 ☆ 加入待复习，点“已理解”记录掌握状态。两种标记分别管理，熟悉的内容仍可加入复习。绿色仅是高亮颜色。
 - 点“问 Codex”将选文、文件名和单元格序号作为 Markdown 引用放入左侧 Jupyter Chat 的当前草稿。已有草稿保留在引用下方。输入问题后自行发送，回答和追问均在左侧聊天中。没有打开对话时会新建左侧聊天。请确认目标聊天和助手为 Codex，尤其在共享的聊天中。不会自动把评论和历史解答一起带入。
-- “翻译”仍直接把摘录送给 Codex，译文保存在右侧批注内。两项功能使用现有的 Jupyter AI。已在 JupyterLab 4.7、JupyterLab Chat 0.26.3 环境测试。
+- 如需翻译整段内容，点「问 Codex」，在左侧草稿中补充翻译要求后自行发送。旧版本保存在批注里的译文仍可查看。
 - 保存评论后按 ⌘ + S 保存笔记本。批注保存在每个单元格的 metadata.reading_notes_v1 字段，包含原文摘录、定位用的左右文、评论和 AI 回复。分享文件时会一并分享。需要安装本扩展才能显示标记。删除整个单元格会一并删除相应的批注。
 - 如果改写了选中的原文，旧标记有可能无法定位到句子，卡片仍保留原来的摘录。对于很长且只渲染部分内容的代码格，先滚动到原文附近。当前版本没有手绘、图片圈注或将标记嵌入 PDF 的功能。
 
@@ -89,12 +107,12 @@
 如果从 GitHub 获取源码，先按下方「从源码构建」生成 wheel。已有 wheel 时，可直接进入其所在目录，在启动 JupyterLab 的虚拟环境运行以下命令。
 
 ```sh
-uv pip install ./jupyterlab_reading_notes-1.5.0-py3-none-any.whl
+uv pip install ./jupyterlab_reading_notes-1.6.0-py3-none-any.whl
 jupyter labextension list
 jupyter server extension list
 ```
 
-从 1.4.0 升级到 1.5.0 只需保存工作并刷新网页。首次安装或从更早版本升级时，请先保存工作，重启 JupyterLab 服务，再刷新网页。首次打开 PDF 时核对工具栏的「本机 SQLite」。
+首次安装或升级到 1.6.0 后，请先保存工作，重启 JupyterLab 服务，再刷新网页。首次打开 PDF 时核对工具栏的「本机 SQLite」。
 
 卸载可用 `uv pip uninstall jupyterlab-reading-notes`。重启服务后生效。卸载会保留 SQLite 数据库与笔记中的元数据。
 
@@ -105,7 +123,7 @@ jupyter server extension list
 ```sh
 npm ci --ignore-scripts
 node test.mjs
-python3 -m unittest -v test_storage
+python3 -m unittest -v test_storage test_vocabulary
 node build.cjs
 python3 wheel.py
 ```
