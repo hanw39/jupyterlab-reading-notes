@@ -1,4 +1,4 @@
-# JupyterLab 阅读批注 1.6.2
+# JupyterLab 阅读批注 1.7.0
 
 在 JupyterLab 中给 Notebook 和 PDF 划线、写 Markdown 评论、追踪阅读进度。**批注功能可以独立使用，无需安装 AI 插件或登录 Codex。** 已在本机 JupyterLab 4.7 和 Chrome 中测试。
 
@@ -116,12 +116,12 @@ python -m jupyterlab_reading_notes.import_dictionary ecdict.csv
 如果从 GitHub 获取源码，先按下方「从源码构建」生成 wheel。已有 wheel 时，可直接进入其所在目录，在启动 JupyterLab 的虚拟环境运行以下命令。
 
 ```sh
-uv pip install ./jupyterlab_reading_notes-1.6.2-py3-none-any.whl
+uv pip install ./jupyterlab_reading_notes-1.7.0-py3-none-any.whl
 jupyter labextension list
 jupyter server extension list
 ```
 
-首次安装或升级到 1.6.2 后，请先保存工作，重启 JupyterLab 服务，再刷新网页。首次打开 PDF 时核对工具栏的「本机 SQLite」。
+首次安装或升级到 1.7.0 后，请先保存工作，重启 JupyterLab 服务，再刷新网页。首次打开 PDF 时核对工具栏的「本机 SQLite」。
 
 卸载可用 `uv pip uninstall jupyterlab-reading-notes`。重启服务后生效。卸载会保留 SQLite 数据库与笔记中的元数据。
 
@@ -141,8 +141,32 @@ webpack 与 JupyterLab 共享 Lumino 和 JupyterLab 模块。插件不包含账�
 
 ## 开发与验证
 
-- `annotations.mjs` 以单元格 ID 和批注 ID 共同定位批注。复制单元格后不需要重写笔记。卡片、回复、预览和草稿由 `note-ui.mjs` 管理。
-- `pdf-store.mjs` 串行提交 SQLite 写入。`pdf-merge.mjs` 对比上次保存的内容、本窗口改动与数据库版本。`pdf-sync.mjs` 管理保存状态和导入导出，`pdf-conflicts.mjs` 负责版本选择。
-- 构建会为源码和前端资源生成摘要。修改前端后请重新运行 `npm run build`。打包会检查这些摘要、入口、PDF 资源、后端模块及压缩包完整性。失败时不会替换先前的安装包。
-- 在独立的 Python 环境安装刚生成的 wheel 后，运行 `npm run test:browser`。需要 Chrome 和可在命令行启动的 `jupyter-lab`。测试会临时创建笔记、PDF、SQLite 和 Jupyter 工作区，结束后关闭测试服务。
-- 持续集成配置位于 `.github/workflows/checks.yml`。推送、提交合并请求或手动触发时执行测试，不会发布安装包。
+1.7.0 重构了前端和服务端，沿用原来的笔记元数据、PDF 备份、SQLite 表结构和接口。已有批注无需转换。多窗口仍使用保存时的版本检查，未启用后台实时推送。
+
+| 目录 | 维护内容 |
+| --- | --- |
+| `src/index.ts`、`src/workspace.ts` | 插件注册、活动文档切换和界面组装 |
+| `src/core/` | 与具体文档无关的合并策略、串行保存、版本检查和存储接口 |
+| `src/features/` | 批注服务、阅读位置、词典发音和生词本 |
+| `src/readers/` | Notebook 单元格观察、PDF 阅读器与会话、阅读追踪 |
+| `src/infrastructure/` | Jupyter HTTP 请求、存储适配器、旧数据迁移 |
+| `src/integrations/codex/` | 可选的聊天引用、回答摘录与追问 |
+| `src/ui/`、`src/styles/` | 批注列表、卡片、编辑器、Markdown 渲染、高亮和样式 |
+| `jupyterlab_reading_notes/` | Python 入口、请求处理、业务服务与数据库访问 |
+| `scripts/` | 模块依赖检查、前端构建、Python 打包 |
+| `tests/` | 单元测试、集成测试与浏览器测试 |
+
+### 如何替换合并策略和存储
+
+- `src/core/merge/three-way.ts` 中的 `MergeStrategy<T>` 定义比较和应用选择两个步骤。输入按 ID 索引。三方比较使用已确认的基线，备份导入只接受明确记录的删除。相等判断与复制时的 ID 生成由调用方提供。
+- `src/core/sync/engine.ts` 通过构造函数接收策略和 `Repository<T,P>`。保存请求按顺序执行，进度更新不会推进批注版本。调用 `prepare()` 得到冲突清单后，界面可以取消或稍后调用 `apply()`。等待选择时不占用写入队列。提交前再次检查版本，写入成功后才更新本地基线。
+- `src/readers/pdf/open.ts` 组装 PDF 会话与存储适配器。更换存储时实现 `load`、`commit`、`savePosition`，将版本不匹配转为 `RevisionConflict`。单独修改 PDF 的冲突处理规则时，调整 `src/readers/pdf/session.ts` 注入的策略。通用计数器示例见 `tests/unit/core.test.mjs`。
+- `npm run check` 运行 TypeScript 严格检查与模块依赖检查。核心算法只允许依赖同层的合并代码。前端构建会递归记录源码和资源摘要。修改源码后请先重新构建，检查失败时不会替换已有安装包。
+
+### 验证安装包
+
+前端构建完成后，除 `python3 wheel.py` 外，也可以运行 `python -m pip wheel --no-deps .`。两种方式使用同一份构建逻辑。
+
+在独立 Python 环境中安装刚生成的 wheel 后运行 `npm run test:browser`。需要 Chrome 和命令行可用的 `jupyter-lab`、`python`。测试使用临时 PDF、笔记、SQLite、工作区和小型示例词库，结束后关闭测试服务。
+
+持续集成配置位于 `.github/workflows/checks.yml`，在三个系统上构建和测试，在 Linux 上运行浏览器验证。工作流不会发布安装包。

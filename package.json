@@ -1,15 +1,25 @@
 {
   "name": "jupyterlab-reading-notes",
-  "version": "1.6.2",
+  "version": "1.7.0",
   "private": true,
+  "type": "module",
   "scripts": {
-    "test": "node test.mjs && node --test tests/*.test.mjs",
-    "build": "node build.cjs",
-    "test:browser": "node tests/browser.mjs"
+    "check": "tsc --noEmit && node scripts/boundaries.cjs",
+    "test": "npm run check && node tests/unit/regression.mjs && node --test tests/unit/*.test.mjs tests/integration/*.test.mjs",
+    "build": "npm run check && node scripts/build.cjs",
+    "test:browser": "node tests/e2e/browser.mjs"
   },
   "devDependencies": {
+    "@jupyterlab/application": "^4.7.0",
+    "@jupyterlab/docregistry": "^4.7.0",
+    "@jupyterlab/notebook": "^4.7.0",
+    "@jupyterlab/services": "^7.7.0",
+    "@jupyterlab/ui-components": "^4.7.0",
+    "@lumino/widgets": "^2.11.0",
     "linkedom": "0.18.12",
     "playwright-core": "1.61.1",
+    "prettier": "3.10.3",
+    "typescript": "5.9.3",
     "webpack": "^5.106.2"
   },
   "dependencies": {
