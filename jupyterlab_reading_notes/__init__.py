@@ -9,6 +9,7 @@ from jupyter_server.base.handlers import APIHandler
 from jupyter_server.utils import url_path_join
 from tornado import web
 from .storage import Conflict, Database
+from .installer import DictionaryInstaller
 from .vocabulary import Vocabulary
 
 
@@ -23,6 +24,20 @@ class LocalAPI(APIHandler):
         if not ip_address(self.request.remote_ip).is_loopback:
             raise web.HTTPError(403)
         self.set_header("Cache-Control", "no-store")
+
+
+class DictionaryAPI(LocalAPI):
+    @web.authenticated
+    @authorized
+    async def get(self):
+        self.finish(self.database.status())
+
+    @web.authenticated
+    @authorized
+    async def put(self):
+        if len(self.request.body) > 256 or self.get_json_body() != {'op': 'install'}:
+            raise web.HTTPError(400, reason="Invalid install request")
+        self.finish(self.database.status(start=True))
 
 
 class VocabularyAPI(LocalAPI):
@@ -79,6 +94,8 @@ def _jupyter_server_extension_points():
 def _load_jupyter_server_extension(server_app):
     app = server_app.web_app
     root = Path(jupyter_data_dir()) / "reading-notes"
+    dictionary = url_path_join(app.settings['base_url'], 'api/reading-notes/v1/dictionary')
+    app.add_handlers('.*$', [(dictionary, DictionaryAPI, dict(database=DictionaryInstaller(root)))])
     words = url_path_join(app.settings['base_url'], 'api/reading-notes/v1/vocabulary')
     app.add_handlers('.*$', [(words, VocabularyAPI, dict(database=Vocabulary(root)))])
     route = url_path_join(app.settings['base_url'], 'api/reading-notes/v1/(status|[a-f0-9]{64})')

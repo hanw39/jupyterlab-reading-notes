@@ -1,3 +1,5 @@
+import {deletedIds, mergePages} from './pdf-merge.mjs';
+
 // A document is identified by its bytes. Neither its path nor the PDF is stored.
 export async function fingerprint(bytes){
   const hash=await crypto.subtle.digest('SHA-256',bytes);
@@ -9,7 +11,7 @@ export function backupPages(data,hash,count){
   for(const [page,notes] of data.pages){
     if(!Number.isInteger(page)||page<0||page>=count||pages.has(page)||!Array.isArray(notes))throw Error('备份页码有误');
     for(const n of notes){
-      if(!n||typeof n.id!=='string'||!n.id||ids.has(n.id)||!Number.isInteger(n.start)||n.start<0||
+      if(!n||typeof n.id!=='string'||!n.id||n.id.length>256||ids.has(n.id)||!Number.isInteger(n.start)||n.start<0||
         !['quote','left','right','body'].every(k=>typeof n[k]==='string')||!n.quote||
         !['gold','mint','rose','blue','line'].includes(n.color)||
         !Array.isArray(n.replies)||n.replies.some(r=>typeof r?.text!=='string'))throw Error('备份格式有误');
@@ -45,7 +47,7 @@ export function makeAPI(connection,settings){
         keepalive:!!body&&body.length<14000,headers:{'Content-Type':'application/json'}
       },settings);
       if(!r.ok){
-        const error=new Error(r.status===409?'其他窗口已更新批注，请先导出备份再重新打开':'无法连接本机批注数据库');
+        const error=new Error(r.status===409?'其他窗口已更新批注，请点击「处理冲突」':'无法连接本机批注数据库');
         error.status=r.status;throw error;
       }
       return await r.json();
@@ -53,27 +55,103 @@ export function makeAPI(connection,settings){
   };
 }
 
-export function sqliteStore(request,hash,saved){
-  let revision=saved.revision,tail=Promise.resolve(),conflict=false;
-  return {pages:new Map(saved.pages),position:saved.position,close(){},
-    save(pages,pos){
-      // Capture the caller's snapshot now. Serialize writes to keep revisions ordered.
-      const data={op:'save'};
-      if(pages)data.pages=structuredClone([...pages]);
-      if(pos)data.position={...pos};
-      const task=async()=>{
-        if(conflict)throw Error('其他窗口已更新批注，请先导出备份再重新打开');
-        if(pages)data.revision=revision;
-        try{
-          const result=await request(hash,data);
-          // A position-only save must not adopt a different window's note revision.
-          if(pages)revision=result.revision;
-        }catch(e){if(e.status===409)conflict=true;throw e}
-      };
-      const write=tail.then(task);
-      tail=write.catch(()=>{});
-      return write;
-    }};
+function conflictError() {
+  return Object.assign(Error('其他窗口已更新批注，请点击「处理冲突」'), {status: 409});
+}
+
+function checkedPages(saved, hash, count) {
+  if (!Number.isSafeInteger(saved.revision) || saved.revision < 0) throw Error('数据库版本无效');
+  return backupPages({version: 1, hash, pages: saved.pages}, hash, count);
+}
+
+export function sqliteStore(request, hash, saved, count = Infinity) {
+  const pages = checkedPages(saved, hash, count);
+  let base = structuredClone(pages);
+  let revision = saved.revision;
+  let tail = Promise.resolve();
+  let conflict = false;
+  let closed = false;
+
+  function enqueue(task) {
+    const write = tail.then(task);
+    tail = write.catch(() => {});
+    return write;
+  }
+
+  async function write(snapshot, pos, expected) {
+    const data = {op: 'save'};
+    if (snapshot) Object.assign(data, {pages: [...snapshot], revision: expected});
+    if (pos) data.position = pos;
+    try {
+      const result = await request(hash, data);
+      // Position-only writes must not advance our view of the note revision.
+      if (snapshot) {
+        revision = result.revision;
+        base = snapshot;
+        conflict = false;
+      }
+    } catch (e) {
+      if (e.status === 409) {
+        conflict = true;
+        throw conflictError();
+      }
+      throw e;
+    }
+  }
+
+  return {
+    pages, position: saved.position,
+    get conflicted() { return conflict; },
+    close() { closed = true; },
+    backup(position) {
+      const deleted = deletedIds(base, pages);
+      return {version: 1, hash, pages: [...pages], position, ...(deleted.length && {deleted})};
+    },
+    save(changes, pos) {
+      const snapshot = changes && structuredClone(changes);
+      const position = pos && {...pos};
+      return enqueue(() => {
+        if (snapshot && conflict) throw conflictError();
+        return write(snapshot, position, revision);
+      });
+    },
+    // The reader pauses edits until this transaction finishes. Publish changes
+    // to the live map only after SQLite accepts the exact revision we compared.
+    merge(choose, backup = null, position = null) {
+      return enqueue(async () => {
+        if (closed) return null;
+        let plan, expected = revision;
+        if (backup) {
+          if (conflict) throw conflictError();
+          const incoming = backupPages(backup, hash, count);
+          const deleted = backup.deleted ?? [];
+          if (!Array.isArray(deleted) || deleted.some(id => typeof id !== 'string')) {
+            throw Error('备份删除记录无效');
+          }
+          plan = await mergePages(pages, incoming, choose, {deleted});
+        } else {
+          const latest = await request(hash);
+          if (closed) return null;
+          const remote = checkedPages(latest, hash, count);
+          expected = latest.revision;
+          plan = await mergePages(remote, pages, choose, {base});
+        }
+        if (!plan || closed) return null;
+        if (plan.changed) {
+          await write(structuredClone(plan.pages), position, expected);
+        } else {
+          if (position) await write(null, position);
+          if (backup) return false;
+          revision = expected;
+          base = structuredClone(plan.pages);
+          conflict = false;
+        }
+        pages.clear();
+        for (const [i, list] of plan.pages) pages.set(i, list);
+        return plan.changed;
+      });
+    }
+  };
 }
 
 const local=()=>['localhost','127.0.0.1','[::1]'].includes(globalThis.location?.hostname);
@@ -121,9 +199,7 @@ export async function loadStore(hash,count,request){
   if(!local())throw Error('本机 SQLite 仅支持本机 JupyterLab');
   const migration=await migrate(request).catch(error=>({errors:error.status===404?[]:[hash]}));
   const saved=await request(hash);
-  if(!Number.isSafeInteger(saved.revision)||saved.revision<0)throw Error('数据库版本无效');
-  backupPages({version:1,hash,pages:saved.pages},hash,count);
-  const store=sqliteStore(request,hash,saved);
+  const store=sqliteStore(request,hash,saved,count);
   store.migrationWarning=migration.errors.includes(hash);
   return store;
 }

@@ -1,4 +1,4 @@
-# JupyterLab 阅读批注 1.6.0
+# JupyterLab 阅读批注 1.6.2
 
 在 JupyterLab 中给 Notebook 和 PDF 划线、写 Markdown 评论、追踪阅读进度。**批注功能可以独立使用，无需安装 AI 插件或登录 Codex。** 已在本机 JupyterLab 4.7 和 Chrome 中测试。
 
@@ -9,7 +9,7 @@
 | 高亮、下划线、评论与回复、Markdown 预览、搜索、复习和阅读追踪 | 安装本扩展和 JupyterLab 4.7 以上的 4.x 版本 |
 | PDF 阅读、批注保存与导入导出 | 安装包已包含 PDF.js 和 SQLite 服务端扩展。首次安装后重启本机 Jupyter 服务，确认 PDF 工具栏显示「本机 SQLite」 |
 | 「问 Codex」将选文放入聊天草稿、从对话中摘录回答 | 需要左侧 JupyterLab Chat 面板。要让 Codex 回答，还需要配置并登录 Codex |
-| 查词、发音和生词本 | 需先在运行 Jupyter 的环境中一次性导入离线英汉词库。发音使用系统英语语音 |
+| 查词、发音和生词本 | 首次查词时点「下载并安装」获取离线英汉词库。发音使用本机英语语音 |
 
 安装包不包含 Jupyter AI、JupyterLab Chat、Codex CLI 或账号凭据，也不会自动安装它们。没有配置 AI 时，相关按钮仍会显示，点击后可能提示找不到聊天面板。已保存的译文和回答摘录仍能阅读。
 
@@ -18,15 +18,24 @@
 ## 离线查词与生词本
 
 1. 在 Notebook 或 PDF 中选中英文单词或短语，点「查词」。悬窗显示中文释义、查询次数和词库提供的音标、原形。个别机器学习词条带有手写的领域释义。按 Esc 或点空白处关闭。
-2. 点「英音」或「美音」听本机合成语音。优先使用浏览器提供的本地英语语音。若浏览器没有对应声音，macOS 版 Jupyter 服务会尝试用 Daniel 或 Samantha 生成语音。需要安装对应系统语音。
+2. 点「英音」或「美音」听本机合成语音。Windows 和 macOS 都优先使用浏览器提供的本地语音。英音需要 en-GB，美音需要 en-US。Windows 用户可参考[微软的语音安装说明](https://support.microsoft.com/en-us/accessibility/windows/narrator/appendix-a-supported-languages-and-voices)，添加语音后重启浏览器。浏览器未提供对应语音时，运行在 macOS 上的 Jupyter 服务还会尝试调用 Daniel 或 Samantha。Windows 暂无服务端备用发音。
 3. 查到释义时自动加入右栏的「生词本」。只选中文字、查不到词和播放发音均不会收录或增加查询次数。不会新增文档批注，也不会请求 AI。
 4. 同一拼写忽略大小写并累计次数，保留各次查词的文档名、页码或单元格、附近原文。可以搜索单词或中文释义、加入待复习、移除和点击来源回到原文。若原文件移动，请先手动打开该文档再跳转。
 
 词库和生词本分别放在 Jupyter 数据目录的 `reading-notes/dictionary.sqlite3` 与 `reading-notes/vocabulary.sqlite3`。更新词库不会覆盖生词本。生词本包含明文摘录和文件路径，不包含在 PDF 批注导出文件中。仅限本机单用户使用。
 
-### 首次导入词库
+### 首次安装词库
 
-wheel 不捆绑第三方词库。安装扩展后，可从 [ECDICT 仓库](https://github.com/skywind3000/ECDICT) 下载 `ecdict.csv`，在运行 JupyterLab 的 Python 环境执行以下命令。已下载词库时可跳过第一条。
+安装包不捆绑词库。选中英文，点击「查词」，再点「下载并安装」。选择「稍后安装」不会下载。已有词库直接使用，无需重复安装。
+
+- Jupyter 服务从 GitHub 下载固定版本的 ECDICT，约 63 MB。安装后词库约 47 MB。安装期间需同时保存源文件和索引，建议预留 150 MB 空间。下载请求不包含选词、文档或生词本内容。
+- 安装时会检查文件大小和 SHA-256，校验通过后再构建 SQLite 索引。安装不会覆盖已有词库或个人生词本。遇到下载或校验错误时可点「重试」。
+- 保持弹窗打开，安装完成后会自动查刚才的词。关闭弹窗不影响后台安装，再次查词可查看安装进度。下载过程中请保持 Jupyter 服务运行。
+- 安装只需联网一次。完成后查词和系统语音播放均可离线使用。
+
+### 手动导入或更新
+
+如果运行 Jupyter 的设备无法连接 GitHub，可在其他设备从 [ECDICT 仓库](https://github.com/skywind3000/ECDICT) 下载 `ecdict.csv`，复制到运行 Jupyter 的设备，再在对应 Python 环境执行第二条命令。也可用以下命令下载并更新。手动导入会替换词库，保留生词本。
 
 ```sh
 curl -fL https://raw.githubusercontent.com/skywind3000/ECDICT/39cfb9672c0906b63569e0453c2e6abfb9ab182a/ecdict.csv -o ecdict.csv
@@ -60,10 +69,10 @@ python -m jupyterlab_reading_notes.import_dictionary ecdict.csv
 
 **保存范围**　工具栏显示「本机 SQLite」时，批注、评论、解答摘录和进度会保存到运行 Jupyter 的电脑。默认文件在 Jupyter 数据目录的 `reading-notes/notes.sqlite3`，可用 `jupyter --data-dir` 查看数据目录。适用于本机单用户环境，使用 localhost 或 127.0.0.1 连接。服务端利用 Jupyter 的认证与权限校验，只接受来自回环地址的请求。若数据库无法使用，阅读器会提示只读。仅供个人本地使用，勿通过反向代理提供给多个用户。
 
-- 使用相同 Jupyter 数据目录的新版服务共享批注，可以更换浏览器或端口。多窗口不实时刷新，重新打开 PDF 可读取最新结果。并发编辑发生冲突时不会覆盖别人的批注，请先导出当前修改，再重新打开。进度使用最近一次保存的位置。
+- 使用相同 Jupyter 数据目录的新版服务共享批注，可以更换浏览器或端口。多窗口不实时刷新，重新打开 PDF 可读取最新结果。遇到并发修改时，点击 PDF 工具栏的「处理冲突」。不同批注的修改会自动合并。同一条批注有不同改动时，可并排比较，默认保留两份，也可采用数据库或本窗口的版本。删除和编辑冲突时默认保留仍存在的版本。取消后本窗口的改动仍在内存中，关闭前请完成处理或导出。进度使用最近一次保存的位置。
 - 用整个 PDF 的 SHA-256 指纹识别文件，改名和移动不影响关联。相同文件副本共享批注。编辑或重新生成文件可能改变指纹。数据库不存放 PDF 全文，原文件保持不变。
 - **旧版迁移**　升级后重启 JupyterLab 服务。用以前阅读的浏览器和原网址进入一次，新版会自动迁移该来源能读到的旧记录。已存在的同 ID 批注和进度优先，旧记录原样保留。若在多个浏览器、端口或用户配置中读过，请分别进入原地址完成迁移。切勿在确认迁移之前清除网站数据。
-- **备份**　点「导出」保存包含当前 PDF 批注和进度的 JSON。在相同内容的 PDF 点击「导入」合并，已有同 ID 批注优先，无进度时使用备份里的位置。整库迁移可在所有使用该数据库的服务关闭后复制数据库文件。数据库与导出的备份都包含明文摘录、评论和聊天引用，请注意保管。
+- **备份**　点「导出」保存包含当前 PDF 批注和进度的 JSON。在相同内容的 PDF 点击「导入」合并，同 ID 且内容相同会跳过，内容不同会提示选择。旧备份中缺少的条目不会删除现有批注。新版备份另存尚未提交的删除 ID，导入时须明确选择才能执行这些删除。无进度时使用备份里的位置。整库迁移可在所有使用该数据库的服务关闭后复制数据库文件。数据库与导出的备份都包含明文摘录、评论和聊天引用，请注意保管。
 
 **限制**　需要可选文字的 PDF。扫描图像需要先经过 OCR。暂不支持跨页选区、手绘圈注、加密文档和把标记写回 PDF。复杂排版的文本提取顺序可能和视觉顺序不同。
 
@@ -107,12 +116,12 @@ python -m jupyterlab_reading_notes.import_dictionary ecdict.csv
 如果从 GitHub 获取源码，先按下方「从源码构建」生成 wheel。已有 wheel 时，可直接进入其所在目录，在启动 JupyterLab 的虚拟环境运行以下命令。
 
 ```sh
-uv pip install ./jupyterlab_reading_notes-1.6.0-py3-none-any.whl
+uv pip install ./jupyterlab_reading_notes-1.6.2-py3-none-any.whl
 jupyter labextension list
 jupyter server extension list
 ```
 
-首次安装或升级到 1.6.0 后，请先保存工作，重启 JupyterLab 服务，再刷新网页。首次打开 PDF 时核对工具栏的「本机 SQLite」。
+首次安装或升级到 1.6.2 后，请先保存工作，重启 JupyterLab 服务，再刷新网页。首次打开 PDF 时核对工具栏的「本机 SQLite」。
 
 卸载可用 `uv pip uninstall jupyterlab-reading-notes`。重启服务后生效。卸载会保留 SQLite 数据库与笔记中的元数据。
 
@@ -122,10 +131,18 @@ jupyter server extension list
 
 ```sh
 npm ci --ignore-scripts
-node test.mjs
-python3 -m unittest -v test_storage test_vocabulary
-node build.cjs
+npm test
+npm run build
+python3 -m unittest discover -v
 python3 wheel.py
 ```
 
 webpack 与 JupyterLab 共享 Lumino 和 JupyterLab 模块。插件不包含账号、密钥或独立的后端服务。
+
+## 开发与验证
+
+- `annotations.mjs` 以单元格 ID 和批注 ID 共同定位批注。复制单元格后不需要重写笔记。卡片、回复、预览和草稿由 `note-ui.mjs` 管理。
+- `pdf-store.mjs` 串行提交 SQLite 写入。`pdf-merge.mjs` 对比上次保存的内容、本窗口改动与数据库版本。`pdf-sync.mjs` 管理保存状态和导入导出，`pdf-conflicts.mjs` 负责版本选择。
+- 构建会为源码和前端资源生成摘要。修改前端后请重新运行 `npm run build`。打包会检查这些摘要、入口、PDF 资源、后端模块及压缩包完整性。失败时不会替换先前的安装包。
+- 在独立的 Python 环境安装刚生成的 wheel 后，运行 `npm run test:browser`。需要 Chrome 和可在命令行启动的 `jupyter-lab`。测试会临时创建笔记、PDF、SQLite 和 Jupyter 工作区，结束后关闭测试服务。
+- 持续集成配置位于 `.github/workflows/checks.yml`。推送、提交合并请求或手动触发时执行测试，不会发布安装包。

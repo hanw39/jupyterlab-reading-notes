@@ -3,6 +3,24 @@ export function localVoice(voices,lang){
   return matches.find(v=>/^(Daniel|Samantha)\b/i.test(v.name))||matches.find(v=>v.default)||matches[0];
 }
 
+// Chromium may populate its device voices after the first getVoices() call.
+export async function waitForVoice(synth,lang){
+  if(!synth)return;
+  const voices=synth.getVoices();
+  const voice=localVoice(voices,lang);
+  if(voice||!synth.addEventListener)return voice;
+  return new Promise(resolve=>{
+    const finish=()=>{
+      clearTimeout(timer);
+      synth.removeEventListener('voiceschanged',changed);
+      resolve(localVoice(synth.getVoices(),lang));
+    };
+    const changed=()=>{if(localVoice(synth.getVoices(),lang))finish()};
+    const timer=setTimeout(finish,750);
+    synth.addEventListener('voiceschanged',changed);
+  });
+}
+
 export function excerpt(text,start,end){
   const left=text.slice(Math.max(0,start-160),start).split(/[!?。！？\n]|\.\s/).pop();
   const right=text.slice(end,end+160).split(/(?<=[!?。！？\n])|(?<=\.)(?=\s|[A-Z])/)[0];
@@ -55,7 +73,8 @@ export function createVocabulary({el,btn,request,panel,head,list,footer,top,coun
       }
     };
     const synth=window.speechSynthesis;
-    const voice=localVoice(synth?.getVoices()||[],lang);
+    const voice=await waitForVoice(synth,lang);
+    if(id!==utteranceId)return;
     if(!voice)return fallback();
     const utterance=new SpeechSynthesisUtterance(word);
     utterance.lang=lang;utterance.voice=voice;utterance.rate=.9;
@@ -150,6 +169,52 @@ export function createVocabulary({el,btn,request,panel,head,list,footer,top,coun
   }
   search.oninput=()=>{clearTimeout(timer);offset=0;timer=setTimeout(refresh,150)};
 
+  async function installPrompt(popup,rect,resume,start=false){
+    const active=()=>pop.contains(popup);
+    const info=el('div','rn-install-info');
+    const row=el('div','rn-actions');
+    info.setAttribute('role','status');
+    popup.replaceChildren(el('strong','rn-install-title','安装离线英汉词典'),info,row);
+    function offer(message,again){
+      info.replaceChildren(el('div','',message));
+      row.replaceChildren(btn('稍后安装','稍后安装',close),
+        btn(again?'重试':'下载并安装','下载并安装',()=>installPrompt(popup,rect,resume,true),'rn-primary'));
+      position(pop,rect);
+    }
+    const status=el('div','',start?'准备下载…':'正在检查词库…');
+    const progress=el('progress','rn-download-progress');
+    progress.max=100;progress.setAttribute('aria-label','词库安装进度');
+    info.append(status,progress,el('div','rn-hint','关闭悬窗后，已开始的安装会在后台继续。'));
+    row.append(btn('关闭','关闭安装进度',close));position(pop,rect);
+    try{
+      let state=await request('dictionary',start?{op:'install'}:undefined);
+      while(active()){
+        if(state.phase==='ready')return resume();
+        if(state.phase==='idle'){
+          offer('ECDICT · 约 77 万词条。首次从 GitHub 下载约 63 MB，安装后占用约 47 MB。查词可离线使用。',false);
+          return;
+        }
+        if(state.phase==='failed'){
+          const reasons={network:'下载失败，请检查连接 GitHub 的网络。',integrity:'文件不完整或校验失败，未安装。',storage:'无法写入词库，请检查磁盘空间和目录权限。'};
+          offer(reasons[state.error]||'安装失败，请重试或按说明手动导入词库。',true);
+          return;
+        }
+        if(state.phase==='indexing'){
+          status.textContent='校验通过，正在建立词库索引…';
+          progress.removeAttribute('value');
+        }else{
+          status.textContent='正在下载 ECDICT · '+state.percent+'%';
+          progress.value=state.percent;
+        }
+        await new Promise(resolve=>setTimeout(resolve,850));
+        if(!active())return;
+        state=await request('dictionary');
+      }
+    }catch(e){
+      if(active())offer(problem(e),true);
+    }
+  }
+
   async function lookup(source,rect,ask){
     const popup=el('div','rn-dictionary');
     const dismiss=btn('×','关闭词典',close,'rn-dismiss');
@@ -157,7 +222,7 @@ export function createVocabulary({el,btn,request,panel,head,list,footer,top,coun
     pop.replaceChildren(popup,dismiss);
     popup.append(el('div','rn-hint','正在查词…'));position(pop,rect);
     window.speechSynthesis?.getVoices();
-    const errors={invalid:'请选中一个英文单词或短语。',missing:'本地词典未收录该词，可用「问 Codex」继续提问。',dictionary:'尚未安装离线词库，请按插件说明导入 ECDICT。'};
+    const errors={invalid:'请选中一个英文单词或短语。',missing:'本地词典未收录该词，可用「问 Codex」继续提问。'};
     let result;
     try{
       result=source.quote.length>128?{error:'invalid'}:await request('vocabulary',{op:'lookup',source});
@@ -167,6 +232,9 @@ export function createVocabulary({el,btn,request,panel,head,list,footer,top,coun
       if(!root.hidden)refresh();
     }
     if(!pop.contains(popup))return;
+    if(result.error==='dictionary'){
+      return installPrompt(popup,rect,()=>lookup(source,rect,ask));
+    }
     const row=el('div','rn-actions');
     if(result.entry){
       popup.replaceChildren(definition(result.entry));

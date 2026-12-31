@@ -1,9 +1,15 @@
 {
   "name": "jupyterlab-reading-notes",
-  "version": "1.6.0",
+  "version": "1.6.2",
   "private": true,
+  "scripts": {
+    "test": "node test.mjs && node --test tests/*.test.mjs",
+    "build": "node build.cjs",
+    "test:browser": "node tests/browser.mjs"
+  },
   "devDependencies": {
     "linkedom": "0.18.12",
+    "playwright-core": "1.61.1",
     "webpack": "^5.106.2"
   },
   "dependencies": {

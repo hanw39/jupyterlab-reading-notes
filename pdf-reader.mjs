@@ -1,5 +1,6 @@
 import * as storage from './pdf-store.mjs';
-import {fingerprint,loadStore,backupPages} from './pdf-store.mjs';
+import {attachSync} from './pdf-sync.mjs';
+import {fingerprint,loadStore} from './pdf-store.mjs';
 import pkg from './package.json';
 import style from './pdf.css';
 
@@ -16,7 +17,7 @@ export async function initialize(widget,{el,btn,say,client,changed,openPanel}){
   state.setAttribute('role','status');bar.append(state);outer.tabIndex=0;outer.append(pages);host.replaceChildren(bar,outer);
   const status=(s,error=false)=>{state.textContent=s;state.classList.toggle('rn-error',error)};
   const pageInput=el('input');pageInput.type='number';pageInput.min='1';pageInput.value='1';pageInput.setAttribute('aria-label','跳转页码');
-  let store,loading,disposed=false,observer,resize,scale=1,width=0,failed=false;
+  let store,loading,disposed=false,observer,resize,scale=1,width=0;
   const live=new Map(),mounted=new Set();
   function unmount(i){
     const slot=live.get(i);if(!slot)return;
@@ -46,28 +47,16 @@ export async function initialize(widget,{el,btn,say,client,changed,openPanel}){
   catch(error){say(error.status===404?'请重启已升级的 Jupyter 服务以启用 SQLite':'批注数据库不可用，当前只读。请检查 Jupyter 服务并重新打开。')}
   if(disposed){store?.close();return}
   const notes=store?.pages||new Map(),count=doc.numPages;
-  const saveLabel=!store?'数据库不可用 · 只读':store.migrationWarning?'旧记录迁移异常 · 请保留浏览器数据':'本机 SQLite';
-  book.saveLabel=saveLabel;book.canSave=!!store;
-  let pending=0;
-  const noteStatus=()=>{if(!failed&&!pending)status(saveLabel,!store||store.migrationWarning)};
-  noteStatus();
-  function save(changedNotes,pos){
-    if(!store||disposed)return;
-    pending++;
-    if(!failed)status('正在保存…');
-    store.save(changedNotes?notes:null,pos).catch(e=>{
-      failed=true;status('未保存，请导出备份',true);say(e.status===409?e.message:'保存失败，请导出备份后重新打开');
-    }).finally(()=>{pending--;noteStatus()});
-  }
-  let position=store?.position;
-  const positionStore={getMetadata:()=>position,setMetadata:(_,v)=>{position=v;save(false,v)}};
+  const {controls, saveNotes, positionStore} = attachSync({
+    widget, store, hash, count, el, btn, say, status, changed
+  });
   const widgets=Array.from({length:count},(_,i)=>{
     const node=el('div','rn-sheet');node.dataset.windowedListIndex=i;node.setAttribute('aria-label','第 '+(i+1)+' 页');
     node.style.aspectRatio=initial.width+' / '+initial.height;
     pages.append(node);
     const model={id:hash+'-'+i,type:'pdf',getMetadata:()=>notes.get(i),
-      setMetadata:(_,list)=>{if(list?.length)notes.set(i,list);else notes.delete(i);save(true)},
-      deleteMetadata:()=>{notes.delete(i);save(true)}};
+      setMetadata:(_,list)=>{if(list?.length)notes.set(i,list);else notes.delete(i);saveNotes()},
+      deleteMetadata:()=>{notes.delete(i);saveNotes()}};
     return {model,node};
   });
   function mount(i){
@@ -116,35 +105,9 @@ export async function initialize(widget,{el,btn,say,client,changed,openPanel}){
   pageInput.max=String(count);
   const navigate=()=>{const i=Math.min(count,Math.max(1,Math.trunc(+pageInput.value)||1))-1;pageInput.value=String(i+1);book.onNavigate?.(i);go(i)};
   pageInput.onchange=navigate;pageInput.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();navigate();pageInput.blur()}};
-  const file=el('input');file.type='file';file.accept='.json';file.hidden=true;
-  function backup(){
-    book.flushPosition?.();
-    const data=JSON.stringify({version:1,hash,pages:[...notes],position});
-    const url=URL.createObjectURL(new Blob([data],{type:'application/json'}));
-    const a=el('a');a.download=context.path.split('/').pop()+'.notes.json';a.href=url;a.click();
-    setTimeout(()=>URL.revokeObjectURL(url),30000);
-  }
-  file.onchange=async()=>{
-    const f=file.files[0];file.value='';if(!f)return;
-    try{
-      const data=JSON.parse(await f.text()),incoming=backupPages(data,hash,count);
-      if(disposed)return;
-      const known=new Set([...notes.values()].flat().map(n=>n.id));let added=0;
-      for(const [i,list] of incoming){
-        const extra=list.filter(n=>!known.has(n.id));added+=extra.length;
-        if(extra.length)notes.set(i,[...(notes.get(i)||[]),...extra]);
-      }
-      if(added)save(true);
-      if(!position&&data.position&&Number.isInteger(data.position.index)&&widgets[data.position.index]&&data.position.cellId===widgets[data.position.index].model.id&&Number.isFinite(data.position.fraction))positionStore.setMetadata(null,data.position);
-      changed();say('已合并 '+added+' 条批注，原有批注保留');
-    }catch{say('无法导入，请选择同一份 PDF 的有效批注备份')}
-  };
   bar.replaceChildren(btn('阅读批注','打开批注侧栏',openPanel,'rn-primary'),pageInput,el('span','','/ '+count+' 页'),
     btn('−','缩小',()=>zoom(-.2)),fitBtn,btn('+','放大',()=>zoom(.2)),
-    btn('导出','导出 PDF 批注与进度',backup),btn('导入','合并本文件的批注备份',()=>file.click()),file,state);
-  if(!store){
-    for(const button of bar.querySelectorAll('button'))if(['导入','导出'].includes(button.textContent))button.disabled=true;
-  }
+    ...controls,state);
   fit();if(!width){width=720;pages.style.setProperty('--paper','720px')}
   resize=new ResizeObserver(fit);resize.observe(outer);
   observer=new IntersectionObserver(rows=>{
